@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Download,
   X,
@@ -18,6 +19,20 @@ export function PWAInstallButton() {
   const [showInstructions, setShowInstructions] = useState(false);
   const [selectedTab, setSelectedTab] = useState<InstallPlatform>(platform);
   const [justInstalled, setJustInstalled] = useState(false);
+
+  // Keep the page behind the install guide stationary. The guide is portaled
+  // to body below so parent transforms/overflow cannot move or clip the dialog.
+  useEffect(() => {
+    if (!showInstructions) return;
+    const previousOverflow = document.body.style.overflow;
+    const previousOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.body.style.overscrollBehavior = previousOverscroll;
+    };
+  }, [showInstructions]);
 
   if (isInstalled && !justInstalled) {
     return null;
@@ -72,9 +87,9 @@ export function PWAInstallButton() {
         </span>
       </button>
 
-      {showInstructions && (
+      {showInstructions && typeof document !== 'undefined' && createPortal(
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#040a18]/78 backdrop-blur-md pointer-events-auto"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#040a18]/78 backdrop-blur-md pointer-events-auto overflow-y-auto overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-label="Install Christmas Party"
@@ -84,7 +99,7 @@ export function PWAInstallButton() {
           }}
         >
           <div
-            className="relative w-full max-w-[390px] rounded-[26px] bg-gradient-to-b from-[#172952] via-[#0e1c3b] to-[#081227] border-[2.5px] border-[#FFD859]/80 shadow-[0_18px_50px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.2)] p-5 text-white"
+            className="relative my-auto w-full max-w-[390px] max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain rounded-[26px] bg-gradient-to-b from-[#172952] via-[#0e1c3b] to-[#081227] border-[2.5px] border-[#FFD859]/80 shadow-[0_18px_50px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.2)] p-5 text-white"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Close Button */}
@@ -225,7 +240,8 @@ export function PWAInstallButton() {
               <span className="relative z-10 party-stroke-text">GOT IT</span>
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );
