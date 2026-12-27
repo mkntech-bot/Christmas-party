@@ -331,6 +331,27 @@ export function SnowballFightArena({
 
   const onlineStateRef = useRef<SnowballMatchSnapshot | null>(onlineState ?? null);
   onlineStateRef.current = onlineState ?? null;
+  // Keep the two latest authoritative snapshots so rendering can smooth the 20Hz server updates.
+  const onlineRenderSnapshotsRef = useRef<{
+    previous: SnowballMatchSnapshot;
+    current: SnowballMatchSnapshot;
+    receivedAt: number;
+  } | null>(null);
+  if (!onlineState) {
+    onlineRenderSnapshotsRef.current = null;
+  } else if (!onlineRenderSnapshotsRef.current) {
+    onlineRenderSnapshotsRef.current = {
+      previous: onlineState,
+      current: onlineState,
+      receivedAt: performance.now(),
+    };
+  } else if (onlineRenderSnapshotsRef.current.current !== onlineState) {
+    onlineRenderSnapshotsRef.current = {
+      previous: onlineRenderSnapshotsRef.current.current,
+      current: onlineState,
+      receivedAt: performance.now(),
+    };
+  }
 
   const togglePause = useCallback(() => {
     setPaused((p) => !p);
@@ -1616,7 +1637,24 @@ export function SnowballFightArena({
         }
 
         if (snap) {
-          drawWorld(snap.players, snap.projectiles, onlineUid);
+          // Blend positions from the previous snapshot to the latest over one 20Hz tick.
+          // This is visual-only; the server remains authoritative for movement and collisions.
+          const renderBuffer = onlineRenderSnapshotsRef.current;
+          const blend = renderBuffer
+            ? Math.max(0, Math.min(1, (now - renderBuffer.receivedAt) / 50))
+            : 1;
+          const renderPlayers = renderBuffer
+            ? snap.players.map((player) => {
+                const previous = renderBuffer.previous.players.find((candidate) => candidate.uid === player.uid);
+                if (!previous) return player;
+                return {
+                  ...player,
+                  x: previous.x + (player.x - previous.x) * blend,
+                  y: previous.y + (player.y - previous.y) * blend,
+                };
+              })
+            : snap.players;
+          drawWorld(renderPlayers, snap.projectiles, onlineUid);
           if (now - lastHudUpdate > 110) {
             lastHudUpdate = now;
             setHud({
