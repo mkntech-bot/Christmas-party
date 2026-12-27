@@ -1,0 +1,442 @@
+{
+  "entities": {
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user account record strictly readable and writable only by the owning user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "notificationPrefs": { "type": "object" }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "FcmToken": {
+      "title": "FcmToken",
+      "description": "Device Web Push registration token for Firebase Cloud Messaging.",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string", "minLength": 10, "maxLength": 4096 },
+        "platform": { "type": "string", "enum": ["web", "android", "ios"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["token", "platform", "updatedAt"]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Public player profile without PII. Sensitive progression fields (coins, xp, level, primaryTeamId) are server-managed.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z0-9_]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "bio": { "type": "string", "maxLength": 240 },
+        "avatarKey": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "equippedOutfitId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "equippedAccessoryId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "primaryTeamId": { "type": "string", "maxLength": 128 },
+        "coins": { "type": "number" },
+        "xp": { "type": "number" },
+        "level": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "avatarKey", "coins", "xp", "level", "createdAt", "updatedAt"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Maps a lowercase username to a single user UID for uniqueness.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "FriendEdge": {
+      "title": "FriendEdge",
+      "description": "Verified friend connection written by trusted server logic.",
+      "type": "object",
+      "properties": {
+        "friendUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["friendUid", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Pending or resolved friend request between two distinct players.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiverId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "receiverId", "status", "createdAt", "updatedAt"]
+    },
+    "Team": {
+      "title": "Team",
+      "description": "Persistent player team. Each player can belong to at most one team at a time.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 3, "maxLength": 36 },
+        "slug": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[a-z0-9\\-]+$" },
+        "description": { "type": "string", "maxLength": 300 },
+        "logoKey": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "primaryColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "secondaryColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberCount": { "type": "number" },
+        "isRecruiting": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "logoKey", "primaryColor", "secondaryColor", "ownerId", "memberCount", "isRecruiting", "createdAt", "updatedAt"]
+    },
+    "TeamSlug": {
+      "title": "TeamSlug",
+      "description": "Unique team slug reservation pointing to a teamId.",
+      "type": "object",
+      "properties": {
+        "teamId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["teamId", "ownerId", "createdAt"]
+    },
+    "TeamMember": {
+      "title": "TeamMember",
+      "description": "Membership record inside a team subcollection enforcing single-team membership via membership pointer.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "captain", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "joinedAt"]
+    },
+    "TeamInvitation": {
+      "title": "TeamInvitation",
+      "description": "Invitation sent by a team owner or captain to a player.",
+      "type": "object",
+      "properties": {
+        "teamId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invitedUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invitedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["teamId", "invitedUid", "invitedByUid", "status", "createdAt", "updatedAt"]
+    },
+    "TeamChallenge": {
+      "title": "TeamChallenge",
+      "description": "Formal competitive challenge between two distinct teams (1v1 to 5v5 depending on game).",
+      "type": "object",
+      "properties": {
+        "challengerTeamId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "challengedTeamId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "gameSlug": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-z0-9\\-]+$" },
+        "teamSize": { "type": "number" },
+        "mode": { "type": "string", "maxLength": 48 },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected", "cancelled", "lobby_open", "in_progress", "completed", "expired", "forfeited"]
+        },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "respondedByUid": { "type": "string", "maxLength": 128 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "matchId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["challengerTeamId", "challengedTeamId", "gameSlug", "teamSize", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Private or team-challenge game room metadata synchronized with the authoritative WebSocket server.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string", "minLength": 6, "maxLength": 6, "pattern": "^[A-Z2-9]{6}$" },
+        "gameSlug": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-z0-9\\-]+$" },
+        "mode": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "visibility": { "type": "string", "enum": ["private", "team_challenge"] },
+        "hostId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teamChallengeId": { "type": "string", "maxLength": 128 },
+        "maxPlayers": { "type": "number" },
+        "playerCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["waiting", "starting", "in_game", "finished", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomCode", "gameSlug", "mode", "visibility", "hostId", "maxPlayers", "playerCount", "status", "createdAt", "updatedAt"]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Player entry inside a game room lobby.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "teamSide": { "type": "string", "enum": ["none", "a", "b"] },
+        "isReady": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "teamSide", "isReady", "joinedAt"]
+    },
+    "GameMatch": {
+      "title": "GameMatch",
+      "description": "Server-verified match record. Writable only by trusted server logic.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "maxLength": 128 },
+        "gameSlug": { "type": "string", "maxLength": 48 },
+        "mode": { "type": "string", "maxLength": 48 },
+        "teamAId": { "type": "string", "maxLength": 128 },
+        "teamBId": { "type": "string", "maxLength": 128 },
+        "winningTeamId": { "type": "string", "maxLength": 128 },
+        "winningUserId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "completed", "aborted"] },
+        "verified": { "type": "boolean" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "gameSlug", "mode", "status", "verified", "startedAt"]
+    },
+    "MatchParticipant": {
+      "title": "MatchParticipant",
+      "description": "Verified per-player score and placement inside a completed match.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "teamSide": { "type": "string", "enum": ["none", "a", "b"] },
+        "teamId": { "type": "string", "maxLength": 128 },
+        "score": { "type": "number" },
+        "placement": { "type": "number" },
+        "isWinner": { "type": "boolean" }
+      },
+      "required": ["uid", "teamSide", "score", "placement", "isWinner"]
+    },
+    "StatsRecord": {
+      "title": "StatsRecord",
+      "description": "Server-verified aggregate statistics for a player or team per game.",
+      "type": "object",
+      "properties": {
+        "wins": { "type": "number" },
+        "losses": { "type": "number" },
+        "draws": { "type": "number" },
+        "gamesPlayed": { "type": "number" },
+        "highScore": { "type": "number" },
+        "points": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["wins", "losses", "gamesPlayed", "points", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "User notification item. Created by trusted server logic; owner may only mark read.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["friend_request", "team_invite", "team_challenge", "game_invite", "reward", "achievement"] },
+        "title": { "type": "string", "maxLength": 120 },
+        "message": { "type": "string", "maxLength": 320 },
+        "actionUrl": { "type": "string", "maxLength": 200 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "title", "message", "read", "createdAt"]
+    },
+    "RewardCatalogItem": {
+      "title": "RewardCatalogItem",
+      "description": "Unlockable outfit, accessory, runner character, badge, or banner.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "maxLength": 64 },
+        "type": { "type": "string", "enum": ["outfit", "accessory", "character", "badge", "banner"] },
+        "name": { "type": "string", "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 240 },
+        "coinCost": { "type": "number" },
+        "rarity": { "type": "string", "enum": ["classic", "festive", "rare", "legendary"] }
+      },
+      "required": ["slug", "type", "name", "coinCost", "rarity"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Server-granted cosmetic item owned by a player.",
+      "type": "object",
+      "properties": {
+        "rewardId": { "type": "string", "maxLength": 64 },
+        "source": { "type": "string", "enum": ["starter", "earned", "coin_shop", "achievement"] },
+        "acquiredAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rewardId", "source", "acquiredAt"]
+    },
+    "Achievement": {
+      "title": "Achievement",
+      "description": "Player or team achievement definition.",
+      "type": "object",
+      "properties": {
+        "scope": { "type": "string", "enum": ["player", "team"] },
+        "name": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "xpReward": { "type": "number" },
+        "coinReward": { "type": "number" }
+      },
+      "required": ["scope", "name", "description", "xpReward", "coinReward"]
+    },
+    "CoinLedgerEntry": {
+      "title": "CoinLedgerEntry",
+      "description": "Immutable server-written audit entry for virtual Christmas coins and XP.",
+      "type": "object",
+      "properties": {
+        "deltaCoins": { "type": "number" },
+        "deltaXp": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 120 },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deltaCoins", "deltaXp", "reason", "createdAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Server-aggregated leaderboard row for players or teams.",
+      "type": "object",
+      "properties": {
+        "entityId": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 64 },
+        "scope": { "type": "string", "enum": ["player", "team"] },
+        "points": { "type": "number" },
+        "wins": { "type": "number" },
+        "gamesPlayed": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["entityId", "displayName", "scope", "points", "wins", "gamesPlayed", "updatedAt"]
+    },
+    "GameShopState": {
+      "title": "GameShopState",
+      "description": "Owner-scoped in-game character loadout, shop unlocks, shield ownership, and runner tools.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coins": { "type": "number" },
+        "ownedCharacters": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 48 } },
+        "selectedCharacterId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-z0-9\\-]+$" },
+        "snowballShieldOwned": { "type": "boolean" },
+        "ownedRunnerTools": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 48 } },
+        "selectedRunnerToolId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-z0-9\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "coins", "ownedCharacters", "selectedCharacterId", "snowballShieldOwned", "ownedRunnerTools", "selectedRunnerToolId", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private account record isolated to owning user."
+    },
+    "/users/{uid}/fcmTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/FcmToken" },
+      "description": "Private FCM device push tokens for the user."
+    },
+    "/profiles/{uid}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Public player profile without PII."
+    },
+    "/usernames/{usernameKey}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Enforces globally unique usernames."
+    },
+    "/friends/{uid}/list/{friendUid}": {
+      "schema": { "$ref": "#/entities/FriendEdge" },
+      "description": "Verified friend relationships (server-managed)."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend requests scoped to sender and receiver."
+    },
+    "/teams/{teamId}": {
+      "schema": { "$ref": "#/entities/Team" },
+      "description": "Persistent player teams."
+    },
+    "/teamSlugs/{slug}": {
+      "schema": { "$ref": "#/entities/TeamSlug" },
+      "description": "Unique team slug reservation."
+    },
+    "/teams/{teamId}/members/{uid}": {
+      "schema": { "$ref": "#/entities/TeamMember" },
+      "description": "Team membership records with RBAC role."
+    },
+    "/teamInvitations/{inviteId}": {
+      "schema": { "$ref": "#/entities/TeamInvitation" },
+      "description": "Team invitations sent to players."
+    },
+    "/teamChallenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/TeamChallenge" },
+      "description": "Team-versus-team match challenges (1v1 to 5v5)."
+    },
+    "/teamStats/{teamId}/games/{gameSlug}": {
+      "schema": { "$ref": "#/entities/StatsRecord" },
+      "description": "Verified team statistics."
+    },
+    "/teamAchievements/{teamId}/earned/{achievementId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Verified team achievements earned."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/GameRoom" },
+      "description": "Private and team-challenge room metadata."
+    },
+    "/rooms/{roomId}/players/{uid}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Players currently in a room lobby."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/GameMatch" },
+      "description": "Server-verified match results."
+    },
+    "/matches/{matchId}/participants/{uid}": {
+      "schema": { "$ref": "#/entities/MatchParticipant" },
+      "description": "Per-player verified match scores and placements."
+    },
+    "/playerStats/{uid}/games/{gameSlug}": {
+      "schema": { "$ref": "#/entities/StatsRecord" },
+      "description": "Server-verified player statistics."
+    },
+    "/notifications/{uid}/items/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "User notification feed."
+    },
+    "/rewards/{rewardId}": {
+      "schema": { "$ref": "#/entities/RewardCatalogItem" },
+      "description": "Public rewards and cosmetics catalog."
+    },
+    "/inventory/{uid}/items/{rewardId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Server-granted player cosmetic inventory."
+    },
+    "/achievements/{achievementId}": {
+      "schema": { "$ref": "#/entities/Achievement" },
+      "description": "Public achievement definitions."
+    },
+    "/playerAchievements/{uid}/earned/{achievementId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Server-verified earned player achievements."
+    },
+    "/coinLedger/{uid}/entries/{entryId}": {
+      "schema": { "$ref": "#/entities/CoinLedgerEntry" },
+      "description": "Immutable virtual currency and XP audit ledger."
+    },
+    "/leaderboards/{boardKey}/entries/{entityId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Server-aggregated player and team leaderboards."
+    },
+    "/gameShop/{uid}": {
+      "schema": { "$ref": "#/entities/GameShopState" },
+      "description": "Owner-isolated in-game shop unlocks and selected character/tool loadout."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Christmas Party",
+  "description": "A real-time multiplayer Christmas gaming platform with six holiday games, persistent teams, team-versus-team challenges, rewards, and leaderboards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

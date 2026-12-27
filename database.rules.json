@@ -1,0 +1,31 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "status": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid == $uid",
+        ".validate": "newData.hasChildren(['state', 'lastChanged']) && (newData.child('state').val() == 'online' || newData.child('state').val() == 'offline' || newData.child('state').val() == 'in_lobby' || newData.child('state').val() == 'in_game') && newData.child('lastChanged').isNumber() && (!newData.hasChild('roomCode') || (newData.child('roomCode').isString() && newData.child('roomCode').val().length <= 12)) && (!newData.hasChild('gameSlug') || (newData.child('gameSlug').isString() && newData.child('gameSlug').val().length <= 48))"
+      }
+    },
+    "roomPresence": {
+      "$roomId": {
+        ".read": "auth != null",
+        "$uid": {
+          ".write": "auth != null && auth.uid == $uid",
+          ".validate": "newData.hasChildren(['connected', 'lastSeen']) && newData.child('connected').isBoolean() && newData.child('lastSeen').isNumber()"
+        }
+      }
+    },
+    "lobbyChat": {
+      "$roomId": {
+        ".read": "auth != null && root.child('roomPresence').child($roomId).child(auth.uid).exists()",
+        "$msgId": {
+          ".write": "auth != null && !data.exists() && newData.child('senderUid').val() == auth.uid && root.child('roomPresence').child($roomId).child(auth.uid).exists()",
+          ".validate": "newData.hasChildren(['senderUid', 'displayName', 'text', 'createdAt']) && newData.child('senderUid').isString() && newData.child('displayName').isString() && newData.child('displayName').val().length <= 40 && newData.child('text').isString() && newData.child('text').val().length >= 1 && newData.child('text').val().length <= 280 && newData.child('createdAt').isNumber()"
+        }
+      }
+    }
+  }
+}
