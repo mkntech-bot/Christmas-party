@@ -47,7 +47,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
   ];
 
   return (
-    <div className="relative z-10 h-[100dvh] w-full overflow-hidden flex flex-col justify-between items-center px-5 pt-[76px] pb-6 sm:pb-8 safe-game-shell pointer-events-none">
+    <div className="relative z-10 h-[100dvh] w-full overflow-hidden flex flex-col justify-between items-center px-5 pt-[64px] sm:pt-[76px] pb-[max(2.25rem,env(safe-area-inset-bottom))] sm:pb-[max(3rem,env(safe-area-inset-bottom))] safe-game-shell pointer-events-none">
       {/* Top Game Logo Emblem — floats cleanly over the open 3D snowy Christmas village */}
       <div className="flex flex-col items-center text-center mt-2 sm:mt-4 lg:mt-6 animate-float select-none">
         <div className="flex items-center gap-2 mb-1">
