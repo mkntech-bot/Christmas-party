@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 import {
   RotateCcw,
   Coins,
@@ -727,12 +727,12 @@ export function AfricanChristmasRunner({
     };
   }, [gameState, runKey, skin.coat, skin.scarf, activeTool.id, activeTool.primaryColor, activeTool.accentColor, activeTool.coinBonusPct]);
 
-  const handleSwipeDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handleSwipeDown = (e: PointerEvent<HTMLCanvasElement>) => {
     if (gameState !== 'playing' || paused) return;
     swipeStartRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
   };
 
-  const handleSwipeUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handleSwipeUp = (e: PointerEvent<HTMLCanvasElement>) => {
     const start = swipeStartRef.current;
     if (!start || start.id !== e.pointerId) return;
     swipeStartRef.current = null;

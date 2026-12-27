@@ -121,10 +121,12 @@ export class RoomManager {
 
     const existing = room.players.find((p) => p.uid === params.uid);
     if (existing) {
-      // Idempotent reconnect
+      // Idempotent reconnect: preserve existing characterId unless it was missing
       existing.connected = true;
       existing.disconnectedAt = null;
-      if (params.characterId) existing.characterId = params.characterId;
+      if (!existing.characterId && params.characterId) {
+        existing.characterId = params.characterId;
+      }
       const timer = room.graceTimers.get(params.uid);
       if (timer) {
         clearTimeout(timer);
@@ -171,7 +173,7 @@ export class RoomManager {
     const roomId = this.playerRoomMap.get(uid);
     if (!roomId) return null;
     const room = this.roomsById.get(roomId);
-    if (!room || room.status !== 'waiting') return null;
+    if (!room || (room.status !== 'waiting' && room.status !== 'finished')) return null;
     const player = room.players.find((p) => p.uid === uid);
     if (!player) return null;
     player.isReady = isReady;
@@ -182,7 +184,7 @@ export class RoomManager {
     const roomId = this.playerRoomMap.get(uid);
     if (!roomId) return null;
     const room = this.roomsById.get(roomId);
-    if (!room || room.status !== 'waiting') return null;
+    if (!room || (room.status !== 'waiting' && room.status !== 'finished')) return null;
     const player = room.players.find((p) => p.uid === uid);
     if (!player) return null;
     player.teamSide = teamSide;
@@ -194,10 +196,13 @@ export class RoomManager {
     const roomId = this.playerRoomMap.get(uid);
     if (!roomId) return null;
     const room = this.roomsById.get(roomId);
-    if (!room) return null;
+    if (!room || (room.status !== 'waiting' && room.status !== 'finished')) return null;
     const player = room.players.find((p) => p.uid === uid);
     if (!player) return null;
-    player.characterId = characterId;
+    if (player.characterId !== characterId) {
+      player.characterId = characterId;
+      player.isReady = false;
+    }
     return this.toSnapshot(room);
   }
 
@@ -205,6 +210,15 @@ export class RoomManager {
     const room = this.roomsById.get(roomId);
     if (!room) return null;
     room.status = status;
+    return this.toSnapshot(room);
+  }
+
+  public resetPlayersReady(roomId: string): RoomSnapshot | null {
+    const room = this.roomsById.get(roomId);
+    if (!room) return null;
+    for (const p of room.players) {
+      p.isReady = false;
+    }
     return this.toSnapshot(room);
   }
 

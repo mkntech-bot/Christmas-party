@@ -80,14 +80,14 @@ export interface RoomSnapshot {
 }
 
 export type ClientWsEvent =
-  | { type: 'auth:verify'; idToken: string; displayName: string; avatarKey?: string; characterId?: string }
-  | { type: 'room:create'; gameSlug: GameSlug; mode: string; maxPlayers: number; teamSize?: number; characterId?: string }
-  | { type: 'room:join'; roomCode: string; characterId?: string }
+  | { type: 'auth:verify'; idToken: string; displayName: string; avatarKey?: string; characterId?: string; shieldOwned?: boolean }
+  | { type: 'room:create'; gameSlug: GameSlug; mode: string; maxPlayers: number; teamSize?: number; characterId?: string; shieldOwned?: boolean }
+  | { type: 'room:join'; roomCode: string; characterId?: string; shieldOwned?: boolean }
   | { type: 'room:leave' }
-  | { type: 'room:set_ready'; isReady: boolean }
+  | { type: 'room:set_ready'; isReady: boolean; shieldOwned?: boolean }
   | { type: 'room:set_team'; teamSide: 'none' | 'a' | 'b' }
-  | { type: 'room:set_character'; characterId: string }
-  | { type: 'room:start' }
+  | { type: 'room:set_character'; characterId: string; shieldOwned?: boolean }
+  | { type: 'room:start'; shieldOwned?: boolean }
   | {
       type: 'game:snowball_input';
       moveX: number;
@@ -96,6 +96,8 @@ export type ClientWsEvent =
       throwBall?: boolean;
       reload?: boolean;
     }
+  | { type: 'game:snowball_ability'; abilityId: string; targetX?: number; targetY?: number }
+  | { type: 'game:snowball_shield' }
   | { type: 'game:party_cup_react' }
   | { type: 'game:party_cup_react_retry' }
   | { type: 'game:party_cup_dash'; side: 'L' | 'R' }

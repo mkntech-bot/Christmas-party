@@ -4,15 +4,19 @@ import type { ClientWsEvent, GameSlug, RoomSnapshot, ServerWsEvent } from '../..
 import type { SnowballMatchSnapshot } from '../../shared/snowball.ts';
 import type { PartyCupMatchSnapshot, RibbonColor } from '../../shared/partyCup.ts';
 
-export function useGameSocket(characterId?: string) {
+export function useGameSocket(characterId?: string, shieldOwned = false) {
   const { user, profile } = useAuth();
   const wsRef = useRef<WebSocket | null>(null);
   const characterIdRef = useRef(characterId || 'lia');
   characterIdRef.current = characterId || 'lia';
+  const shieldOwnedRef = useRef(Boolean(shieldOwned));
+  shieldOwnedRef.current = Boolean(shieldOwned);
 
   const [connected, setConnected] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [room, setRoom] = useState<RoomSnapshot | null>(null);
+  const roomRef = useRef<RoomSnapshot | null>(null);
+  roomRef.current = room;
   const [snowballState, setSnowballState] = useState<SnowballMatchSnapshot | null>(null);
   const [partyCupState, setPartyCupState] = useState<PartyCupMatchSnapshot | null>(null);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
@@ -57,6 +61,7 @@ export function useGameSocket(characterId?: string) {
             displayName: profile?.displayName || user.displayName || 'Player',
             avatarKey: profile?.avatarKey || 'pine-crest',
             characterId: characterIdRef.current,
+            shieldOwned: shieldOwnedRef.current,
           });
         } catch {
           setLastError('Unable to verify sign-in token for live room server.');
@@ -115,12 +120,19 @@ export function useGameSocket(characterId?: string) {
     };
   }, [user, profile?.displayName, profile?.avatarKey, sendEvent]);
 
-  // Keep room character selection synchronized whenever player changes hero
-  useEffect(() => {
-    if (authenticated && characterId) {
-      sendEvent({ type: 'room:set_character', characterId });
-    }
-  }, [authenticated, characterId, sendEvent]);
+  const setCharacter = useCallback(
+    (nextCharacterId: string) => {
+      if (!nextCharacterId) return;
+      characterIdRef.current = nextCharacterId;
+      if (roomRef.current?.status === 'in_game') return;
+      sendEvent({
+        type: 'room:set_character',
+        characterId: nextCharacterId,
+        shieldOwned: shieldOwnedRef.current,
+      });
+    },
+    [sendEvent]
+  );
 
   const createRoom = useCallback(
     (gameSlug: GameSlug, mode: string, maxPlayers: number, teamSize = 2) => {
@@ -133,6 +145,7 @@ export function useGameSocket(characterId?: string) {
         maxPlayers,
         teamSize,
         characterId: characterIdRef.current,
+        shieldOwned: shieldOwnedRef.current,
       });
     },
     [sendEvent]
@@ -146,6 +159,7 @@ export function useGameSocket(characterId?: string) {
         type: 'room:join',
         roomCode: roomCode.trim().toUpperCase(),
         characterId: characterIdRef.current,
+        shieldOwned: shieldOwnedRef.current,
       });
     },
     [sendEvent]
@@ -160,7 +174,7 @@ export function useGameSocket(characterId?: string) {
 
   const setReady = useCallback(
     (isReady: boolean) => {
-      sendEvent({ type: 'room:set_ready', isReady });
+      sendEvent({ type: 'room:set_ready', isReady, shieldOwned: shieldOwnedRef.current });
     },
     [sendEvent]
   );
@@ -173,7 +187,7 @@ export function useGameSocket(characterId?: string) {
   );
 
   const startMatch = useCallback(() => {
-    sendEvent({ type: 'room:start' });
+    sendEvent({ type: 'room:start', shieldOwned: shieldOwnedRef.current });
   }, [sendEvent]);
 
   const sendSnowballInput = useCallback(
@@ -182,6 +196,22 @@ export function useGameSocket(characterId?: string) {
     },
     [sendEvent]
   );
+
+  const sendSnowballAbility = useCallback(
+    (abilityId: string, targetX?: number, targetY?: number) => {
+      sendEvent({
+        type: 'game:snowball_ability',
+        abilityId,
+        ...(typeof targetX === 'number' && Number.isFinite(targetX) ? { targetX } : {}),
+        ...(typeof targetY === 'number' && Number.isFinite(targetY) ? { targetY } : {}),
+      });
+    },
+    [sendEvent]
+  );
+
+  const sendSnowballShield = useCallback(() => {
+    sendEvent({ type: 'game:snowball_shield' });
+  }, [sendEvent]);
 
   const sendPartyCupReact = useCallback(() => {
     sendEvent({ type: 'game:party_cup_react' });
@@ -206,6 +236,8 @@ export function useGameSocket(characterId?: string) {
   );
 
   const clearError = useCallback(() => setLastError(null), []);
+  const clearSnowballState = useCallback(() => setSnowballState(null), []);
+  const clearPartyCupState = useCallback(() => setPartyCupState(null), []);
 
   return {
     connected,
@@ -222,13 +254,16 @@ export function useGameSocket(characterId?: string) {
     leaveRoom,
     setReady,
     setTeamSide,
+    setCharacter,
     startMatch,
     sendSnowballInput,
+    sendSnowballAbility,
+    sendSnowballShield,
     sendPartyCupReact,
     sendPartyCupReactRetry,
     sendPartyCupDash,
     sendPartyCupSequence,
-    clearSnowballState: () => setSnowballState(null),
-    clearPartyCupState: () => setPartyCupState(null),
+    clearSnowballState,
+    clearPartyCupState,
   };
 }

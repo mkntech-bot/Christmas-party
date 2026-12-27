@@ -1,9 +1,26 @@
 import type { GameSlug } from '../shared/types.ts';
 
+export interface SnowballPlayerEffects {
+  shieldActive: boolean;
+  wardActive: boolean;
+  wingsActive: boolean;
+  dashing: boolean;
+  blazing: boolean;
+  healing: boolean;
+  frozen: boolean;
+  stunned: boolean;
+  cursed: boolean;
+  slowed: boolean;
+  homingTargetUid: string | null;
+}
+
 export interface SnowballPlayerState {
   uid: string;
   displayName: string;
+  characterId?: string;
   teamSide: 'none' | 'a' | 'b';
+  connected?: boolean;
+  shieldOwned?: boolean;
   x: number;
   y: number;
   vx: number;
@@ -18,6 +35,9 @@ export interface SnowballPlayerState {
   alive: boolean;
   reloading: boolean;
   respawnTimer: number;
+  abilityCooldownsMs?: number[];
+  shieldCooldownMs?: number;
+  effects?: SnowballPlayerEffects;
 }
 
 export interface SnowballProjectile {
@@ -30,6 +50,47 @@ export interface SnowballProjectile {
   vy: number;
   radius: number;
   ttl: number;
+  kind?: 'normal' | 'freeze' | 'inferno' | 'blast';
+}
+
+export interface SnowballZoneState {
+  id: number;
+  x: number;
+  y: number;
+  r: number;
+  kind: 'blizzard' | 'snowstorm' | 'blazing-storm' | 'trap' | 'quake' | 'blast';
+  ownerUid: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface SnowballLightningBoltState {
+  id: number;
+  x: number;
+  y: number;
+  segments: { x: number; y: number }[];
+  life: number;
+  maxLife: number;
+}
+
+export interface SnowballCloneState {
+  id: number;
+  ownerUid: string;
+  characterId: string;
+  x: number;
+  y: number;
+  life: number;
+}
+
+export interface SnowballEventPopup {
+  id: number;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  sfx?: 'throw' | 'hit' | 'ko' | 'portal' | 'lightning' | 'dash' | 'blast' | 'bell' | 'flip' | 'win';
+  flash?: boolean;
+  shake?: number;
 }
 
 export interface SnowFortObstacle {
@@ -46,17 +107,26 @@ export interface SnowdriftPile {
 }
 
 export interface SnowballMatchSnapshot {
+  matchId?: string;
   arenaWidth: number;
   arenaHeight: number;
   gameSlug: GameSlug;
   mode: string;
+  durationMs?: number;
   remainingMs: number;
   phase: 'active' | 'finished';
   players: SnowballPlayerState[];
   projectiles: SnowballProjectile[];
+  zones?: SnowballZoneState[];
+  lightningBolts?: SnowballLightningBoltState[];
+  clones?: SnowballCloneState[];
+  events?: SnowballEventPopup[];
   obstacles: SnowFortObstacle[];
   drifts: SnowdriftPile[];
   winnerLabel: string | null;
+  winnerKind?: 'player' | 'team' | 'draw' | null;
+  winnerUid?: string | null;
+  winnerTeam?: 'a' | 'b' | null;
 }
 
 export const ARENA_WIDTH = 960;

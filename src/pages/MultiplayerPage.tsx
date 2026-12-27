@@ -26,7 +26,7 @@ export function MultiplayerPage({
 }: MultiplayerPageProps) {
   const { user, profile } = useAuth();
   const progress = usePlayerProgress();
-  const socket = useGameSocket(progress.selectedCharacterId);
+  const socket = useGameSocket(progress.selectedCharacterId, progress.snowballShieldOwned);
   const [selectedSlug, setSelectedSlug] = useState<GameSlug>('snowball-fight-arena');
   const [hasPickedGame, setHasPickedGame] = useState<boolean>(Boolean(initialRoomCode));
 
@@ -73,17 +73,37 @@ export function MultiplayerPage({
       socket.room?.mode === 'team-battle' || socket.room?.mode === 'last-standing'
         ? socket.room.mode
         : 'ffa';
+    const isHost = Boolean(user && socket.room && socket.room.hostId === user.uid);
+    const myMatchCharId =
+      socket.snowballState.players.find((p) => p.uid === user?.uid)?.characterId ??
+      progress.selectedCharacterId;
     return (
       <SnowballFightArena
         modeLabel={`Live Room ${socket.room?.roomCode ?? ''}`.trim()}
         modeId={roomModeId}
         localPlayerName={profile?.displayName || user?.displayName || 'You'}
-        selectedCharacterId={progress.selectedCharacterId}
+        selectedCharacterId={myMatchCharId}
         shieldOwned={progress.snowballShieldOwned}
         onMatchEnd={(coins) => progress.awardCoins(coins)}
         onlineState={socket.snowballState}
         onlineUid={user?.uid ?? null}
+        isHost={isHost}
         onOnlineInput={socket.sendSnowballInput}
+        onOnlineAbility={socket.sendSnowballAbility}
+        onOnlineShield={socket.sendSnowballShield}
+        onPlayAgain={() => {
+          if (isHost) {
+            socket.startMatch();
+          } else {
+            socket.setReady(true);
+            socket.clearSnowballState();
+          }
+        }}
+        onBackToLobby={() => socket.clearSnowballState()}
+        onLeaveGame={() => {
+          socket.leaveRoom();
+          setHasPickedGame(false);
+        }}
         onExit={() => socket.clearSnowballState()}
       />
     );
@@ -220,6 +240,14 @@ export function MultiplayerPage({
         onlineCount={socket.onlineCount}
         room={socket.room}
         lastError={socket.lastError}
+        selectedCharacterId={progress.selectedCharacterId}
+        ownedCharacters={progress.ownedCharacters}
+        coins={progress.coins}
+        onSelectCharacter={(charId) => {
+          progress.selectCharacter(charId);
+          socket.setCharacter(charId);
+        }}
+        onBuyCharacter={progress.buyCharacter}
         onClearError={socket.clearError}
         onCreateRoom={(mode, maxPlayers, teamSize) =>
           socket.createRoom(activeGame.slug, mode, maxPlayers, teamSize)

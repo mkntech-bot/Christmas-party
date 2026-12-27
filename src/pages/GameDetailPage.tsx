@@ -53,7 +53,7 @@ export function GameDetailPage({
   const game = getGameBySlug(slug);
   const { user, profile } = useAuth();
   const progress = usePlayerProgress();
-  const socket = useGameSocket(progress.selectedCharacterId);
+  const socket = useGameSocket(progress.selectedCharacterId, progress.snowballShieldOwned);
 
   const [playingSolo, setPlayingSolo] = useState(Boolean(autoPlay && !initialRoomCode));
   const [selectedModeId, setSelectedModeId] = useState(game?.modes[0]?.id ?? 'ffa');
@@ -122,17 +122,37 @@ export function GameDetailPage({
       socket.room?.mode === 'team-battle' || socket.room?.mode === 'last-standing'
         ? socket.room.mode
         : 'ffa';
+    const isHost = Boolean(user && socket.room && socket.room.hostId === user.uid);
+    const myMatchCharId =
+      socket.snowballState.players.find((p) => p.uid === user?.uid)?.characterId ??
+      progress.selectedCharacterId;
     return (
       <SnowballFightArena
         modeLabel={`Live Room ${socket.room?.roomCode ?? ''}`.trim()}
         modeId={roomModeId}
         localPlayerName={profile?.displayName || user?.displayName || 'You'}
-        selectedCharacterId={progress.selectedCharacterId}
+        selectedCharacterId={myMatchCharId}
         shieldOwned={progress.snowballShieldOwned}
         onMatchEnd={(coins) => progress.awardCoins(coins)}
         onlineState={socket.snowballState}
         onlineUid={user?.uid ?? null}
+        isHost={isHost}
         onOnlineInput={socket.sendSnowballInput}
+        onOnlineAbility={socket.sendSnowballAbility}
+        onOnlineShield={socket.sendSnowballShield}
+        onPlayAgain={() => {
+          if (isHost) {
+            socket.startMatch();
+          } else {
+            socket.setReady(true);
+            socket.clearSnowballState();
+          }
+        }}
+        onBackToLobby={() => socket.clearSnowballState()}
+        onLeaveGame={() => {
+          socket.leaveRoom();
+          setShowRoomPanel(false);
+        }}
         onExit={() => socket.clearSnowballState()}
       />
     );
@@ -204,12 +224,14 @@ export function GameDetailPage({
     const isOwned = progress.ownedCharacters.includes(charId);
     if (isOwned) {
       progress.selectCharacter(charId);
+      socket.setCharacter(charId);
       sfx.click();
       setShopNotice({ text: `${getSnowballCharacter(charId).name} selected!`, ok: true });
       return;
     }
     const res = progress.buyCharacter(charId);
     if (res.ok) {
+      socket.setCharacter(charId);
       sfx.bell();
       setShopNotice({ text: `Unlocked ${getSnowballCharacter(charId).name}!`, ok: true });
     } else {
@@ -400,6 +422,14 @@ export function GameDetailPage({
           onlineCount={socket.onlineCount}
           room={socket.room}
           lastError={socket.lastError}
+          selectedCharacterId={progress.selectedCharacterId}
+          ownedCharacters={progress.ownedCharacters}
+          coins={progress.coins}
+          onSelectCharacter={(charId) => {
+            progress.selectCharacter(charId);
+            socket.setCharacter(charId);
+          }}
+          onBuyCharacter={progress.buyCharacter}
           onClearError={socket.clearError}
           onCreateRoom={(mode, maxPlayers, teamSize) =>
             socket.createRoom(game.slug, mode, maxPlayers, teamSize)

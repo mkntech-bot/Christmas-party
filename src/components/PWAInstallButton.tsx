@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Download,
   X,
@@ -237,7 +237,7 @@ function StepRow({
   text,
 }: {
   number: number;
-  icon: React.ReactNode;
+  icon: ReactNode;
   text: string;
 }) {
   return (

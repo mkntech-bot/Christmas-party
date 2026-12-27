@@ -1,9 +1,26 @@
 import { useEffect, useState } from 'react';
-import { Copy, Check, Users, LogOut, Play, Shield, Crown, CheckCircle2, Clock } from 'lucide-react';
+import {
+  Copy,
+  Check,
+  Users,
+  LogOut,
+  Play,
+  Shield,
+  Crown,
+  CheckCircle2,
+  Clock,
+  Coins,
+  Lock,
+  Sparkles,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext.tsx';
 import { PlayerAvatarBadge } from './PlayerAvatarBadge.tsx';
 import { CharacterPreview } from './CharacterPreview.tsx';
-import { getSnowballCharacter } from '../../shared/snowballCharacters.ts';
+import {
+  SNOWBALL_CHARACTERS,
+  VALID_SNOWBALL_CHARACTER_IDS,
+  getSnowballCharacter,
+} from '../../shared/snowballCharacters.ts';
 import { sfx } from '../games/sfx.ts';
 import type { GameDefinition, RoomSnapshot } from '../../shared/types.ts';
 
@@ -16,6 +33,11 @@ interface PrivateRoomLobbyProps {
   onlineCount: number;
   room: RoomSnapshot | null;
   lastError: string | null;
+  selectedCharacterId?: string;
+  ownedCharacters?: string[];
+  coins?: number;
+  onSelectCharacter?: (characterId: string) => void;
+  onBuyCharacter?: (characterId: string) => { ok: boolean; reason?: string };
   onClearError: () => void;
   onCreateRoom: (mode: string, maxPlayers: number, teamSize: number) => void;
   onJoinRoom: (roomCode: string) => void;
@@ -34,6 +56,11 @@ export function PrivateRoomLobby({
   onlineCount,
   room,
   lastError,
+  selectedCharacterId,
+  ownedCharacters,
+  coins,
+  onSelectCharacter,
+  onBuyCharacter,
   onClearError,
   onCreateRoom,
   onJoinRoom,
@@ -45,12 +72,32 @@ export function PrivateRoomLobby({
   const { user, openAuthModal } = useAuth();
   const [joinCode, setJoinCode] = useState(initialRoomCode.toUpperCase());
   const [copied, setCopied] = useState(false);
+  const [lobbyNotice, setLobbyNotice] = useState<{ text: string; ok: boolean } | null>(null);
+
+  const isSnowballGame = game.slug === 'snowball-fight-arena';
+  const myRoomPlayer = user && room ? room.players.find((p) => p.uid === user.uid) : null;
+  const authoritativeCharId = myRoomPlayer?.characterId ?? selectedCharacterId ?? 'lia';
+  const [previewCharId, setPreviewCharId] = useState<string>(authoritativeCharId);
 
   useEffect(() => {
     if (initialRoomCode) {
       setJoinCode(initialRoomCode.toUpperCase());
     }
   }, [initialRoomCode]);
+
+  useEffect(() => {
+    if (myRoomPlayer?.characterId) {
+      setPreviewCharId(myRoomPlayer.characterId);
+    } else if (selectedCharacterId) {
+      setPreviewCharId(selectedCharacterId);
+    }
+  }, [myRoomPlayer?.characterId, selectedCharacterId]);
+
+  useEffect(() => {
+    if (!lobbyNotice) return;
+    const t = window.setTimeout(() => setLobbyNotice(null), 2400);
+    return () => window.clearTimeout(t);
+  }, [lobbyNotice]);
 
   const activeMode = game.modes.find((m) => m.id === selectedModeId) ?? game.modes[0];
   const minCap = Math.max(2, activeMode.minPlayers);
@@ -62,12 +109,62 @@ export function PrivateRoomLobby({
   }, [minCap, maxCap]);
 
   const isHost = Boolean(user && room && room.hostId === user.uid);
-  const myRoomPlayer = user && room ? room.players.find((p) => p.uid === user.uid) : null;
   const roomMode = room ? game.modes.find((m) => m.id === room.mode) : activeMode;
   const isTeamMode = roomMode?.isTeamMode ?? false;
   const requiredToStart = Math.max(2, roomMode?.minPlayers ?? 2);
-  const connectedCount = room ? room.players.filter((p) => p.connected).length : 0;
-  const canHostStart = Boolean(room && connectedCount >= requiredToStart);
+  const connectedPlayers = room ? room.players.filter((p) => p.connected) : [];
+  const connectedCount = connectedPlayers.length;
+  const missingCharPlayers =
+    isSnowballGame && room
+      ? connectedPlayers.filter((p) => !p.characterId || !VALID_SNOWBALL_CHARACTER_IDS.has(p.characterId))
+      : [];
+  const unreadyNonHosts =
+    isSnowballGame && room && room.status === 'waiting'
+      ? connectedPlayers.filter((p) => p.uid !== room.hostId && !p.isReady)
+      : [];
+  const canHostStart = Boolean(
+    room &&
+      room.status !== 'in_game' &&
+      connectedCount >= requiredToStart &&
+      missingCharPlayers.length === 0 &&
+      unreadyNonHosts.length === 0
+  );
+  const startBlockReason = !room
+    ? null
+    : room.status === 'in_game'
+      ? 'Match already in progress'
+      : connectedCount < requiredToStart
+        ? `Need at least ${requiredToStart} connected players to start`
+        : missingCharPlayers.length > 0
+          ? `Waiting for ${missingCharPlayers.map((p) => p.displayName).join(', ')} to select a hero`
+          : unreadyNonHosts.length > 0
+            ? `Waiting for ${unreadyNonHosts.map((p) => p.displayName).join(', ')} to press Ready`
+            : null;
+
+  const previewChar = getSnowballCharacter(previewCharId);
+  const isOwnedListProvided = Array.isArray(ownedCharacters);
+  const previewOwned = !isOwnedListProvided || ownedCharacters.includes(previewChar.id);
+  const isPreviewConfirmed =
+    (myRoomPlayer?.characterId ?? selectedCharacterId ?? 'lia') === previewChar.id;
+
+  const handleConfirmOrUnlockHero = () => {
+    if (previewOwned) {
+      onSelectCharacter?.(previewChar.id);
+      sfx.click();
+      setLobbyNotice({ text: `${previewChar.name} locked in!`, ok: true });
+      return;
+    }
+    if (!onBuyCharacter) return;
+    const res = onBuyCharacter(previewChar.id);
+    if (res.ok) {
+      onSelectCharacter?.(previewChar.id);
+      sfx.bell();
+      setLobbyNotice({ text: `Unlocked & selected ${previewChar.name}!`, ok: true });
+    } else {
+      sfx.back();
+      setLobbyNotice({ text: res.reason || 'Not enough coins.', ok: false });
+    }
+  };
 
   const inviteUrl = room
     ? `${window.location.origin}${window.location.pathname}?room=${room.roomCode}`
@@ -327,7 +424,12 @@ export function PrivateRoomLobby({
                     )}
                     <div className="min-w-0 w-full">
                       <p className="text-sm font-black text-[#FFF8E8] truncate">{p.displayName}</p>
-                      <p className="text-[11px] font-bold text-[#B8C7DD]">
+                      {p.characterId && (
+                        <p className="text-[11px] font-black text-[#FFD859] truncate">
+                          {getSnowballCharacter(p.characterId).name}
+                        </p>
+                      )}
+                      <p className="text-[10px] font-bold text-[#B8C7DD]">
                         {isTeamMode && p.teamSide !== 'none'
                           ? p.teamSide === 'a'
                             ? 'Crimson'
@@ -375,6 +477,186 @@ export function PrivateRoomLobby({
               )}
             </div>
           </div>
+
+          {/* Pre-Match Character Selection & Preview Panel (Snowball Fight Multiplayer) */}
+          {isSnowballGame && onSelectCharacter && (
+            <div className="rounded-[24px] bg-[#091529]/85 border-2 border-[#FFD859]/35 p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#FFD859]" />
+                  <h4 className="text-xs font-black uppercase tracking-[0.16em] text-[#FFD859]">
+                    Choose Your Character
+                  </h4>
+                </div>
+                {typeof coins === 'number' && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0d1f3d] border border-[#FFD859]/40 text-[11px] font-mono font-bold text-[#FFD859] tabular-nums">
+                    <Coins className="w-3 h-3" />
+                    {coins.toLocaleString()}
+                  </span>
+                )}
+              </div>
+
+              {lobbyNotice && (
+                <div
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider text-center border ${
+                    lobbyNotice.ok
+                      ? 'bg-[#0f3d2a] border-[#5CE4A7]/70 text-[#A7F3D0]'
+                      : 'bg-[#4e161a] border-[#FF7B7F]/70 text-[#FFD5D6]'
+                  }`}
+                >
+                  {lobbyNotice.text}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                {/* Hero Preview & Ability Breakdown */}
+                <div className="lg:col-span-5 rounded-2xl bg-[#0c1d38] border border-white/15 p-3.5 space-y-3">
+                  <div className="flex items-center gap-3">
+                    <CharacterPreview
+                      character={previewChar}
+                      size="md"
+                      className="shrink-0 border-[#FFD859]/80"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <h5 className="font-display text-2xl font-bold text-[#FFF8E8] leading-tight">
+                          {previewChar.name}
+                        </h5>
+                        {previewChar.tier === 'signature' && (
+                          <Sparkles className="w-3.5 h-3.5 text-[#fb923c]" />
+                        )}
+                      </div>
+                      <p className="text-[11px] font-bold text-[#F2CE7E] leading-snug">
+                        {previewChar.tagline}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-mono font-bold text-[#C7D2E2]">
+                        <span className="px-2 py-0.5 rounded-md bg-[#091529] border border-white/10">
+                          HP {previewChar.maxHp}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-[#091529] border border-white/10">
+                          Ammo {previewChar.ammoMax}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-[#091529] border border-white/10">
+                          {previewChar.abilities.length} Skills
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 max-h-[168px] overflow-y-auto pr-1">
+                    {previewChar.abilities.map((ab, idx) => (
+                      <div
+                        key={ab.id}
+                        className="rounded-xl bg-[#091529]/90 border border-white/10 px-2.5 py-1.5 flex items-start gap-2"
+                      >
+                        <span
+                          className="w-4 h-4 rounded text-[9px] font-black flex items-center justify-center shrink-0 text-[#091529] mt-0.5"
+                          style={{ background: ab.color }}
+                        >
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[11px] font-black text-[#FFF8E8] truncate">
+                              {ab.name}
+                            </p>
+                            <span className="text-[9px] font-mono font-bold text-[#A9BCD9] shrink-0">
+                              {ab.configurable ? 'TBD' : `${Math.round(ab.cooldownMs / 1000)}s`}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-[#A9BCD9] leading-snug">
+                            {ab.description}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isPreviewConfirmed}
+                    onClick={handleConfirmOrUnlockHero}
+                    className={`w-full py-2.5 rounded-xl text-xs font-black uppercase tracking-wider inline-flex items-center justify-center gap-2 border-2 ${
+                      isPreviewConfirmed
+                        ? 'bg-[#0f3d2a] border-[#5CE4A7]/70 text-[#A7F3D0] cursor-default'
+                        : previewOwned
+                          ? 'game-btn-blue border-[#93c5fd] text-white'
+                          : 'game-btn-gold border-[#FFF4C4]'
+                    }`}
+                  >
+                    {isPreviewConfirmed ? (
+                      <>
+                        <Check className="w-4 h-4" />
+                        Confirmed for Match
+                      </>
+                    ) : previewOwned ? (
+                      `Select ${previewChar.name}`
+                    ) : (
+                      <>
+                        <Coins className="w-4 h-4" />
+                        Unlock & Select · {previewChar.price.toLocaleString()}
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* 12-Character Roster Grid */}
+                <div className="lg:col-span-7 grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {SNOWBALL_CHARACTERS.map((char) => {
+                    const owned = !isOwnedListProvided || ownedCharacters.includes(char.id);
+                    const confirmed =
+                      (myRoomPlayer?.characterId ?? selectedCharacterId ?? 'lia') === char.id;
+                    const previewing = previewCharId === char.id;
+                    return (
+                      <button
+                        key={char.id}
+                        type="button"
+                        onClick={() => {
+                          sfx.click();
+                          setPreviewCharId(char.id);
+                        }}
+                        className={`rounded-2xl p-2 flex flex-col items-center gap-1 border-2 transition-all text-center ${
+                          previewing
+                            ? 'bg-[#1a335c] border-[#FFD859] shadow-[0_0_12px_rgba(255,216,89,0.28)]'
+                            : confirmed
+                              ? 'bg-[#10303f] border-[#5CE4A7]/80'
+                              : 'bg-[#0c1d38]/85 border-white/12 hover:border-[#F2CE7E]/60'
+                        }`}
+                      >
+                        <div className="relative">
+                          <CharacterPreview character={char} size="sm" />
+                          {!owned && (
+                            <span className="absolute -top-1 -right-1 w-4.5 h-4.5 rounded-full bg-[#0b1629] border border-[#FFD859]/70 flex items-center justify-center">
+                              <Lock className="w-2.5 h-2.5 text-[#FFD859]" />
+                            </span>
+                          )}
+                          {confirmed && (
+                            <span className="absolute -top-1 -right-1 w-4.5 h-4.5 rounded-full bg-[#16a34a] border border-white flex items-center justify-center">
+                              <Check className="w-2.5 h-2.5 text-white" />
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] font-black text-[#FFF8E8] leading-tight truncate w-full">
+                          {char.name}
+                        </p>
+                        <span
+                          className={`text-[8px] font-mono font-black uppercase px-1.5 py-0.5 rounded ${
+                            confirmed
+                              ? 'bg-[#0f3d2a] text-[#5CE4A7]'
+                              : owned
+                                ? 'bg-[#132b4f] text-[#93c5fd]'
+                                : 'bg-[#3d2608] text-[#FFD859]'
+                          }`}
+                        >
+                          {confirmed ? 'Picked' : owned ? `${char.abilities.length} skills` : `${char.price}c`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Waiting Room Bottom Controls */}
           <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t-2 border-white/[0.08]">
@@ -442,17 +724,17 @@ export function PrivateRoomLobby({
                   className="game-btn-primary inline-flex items-center gap-2.5 px-8 py-3.5 rounded-2xl border-2 border-[#FFF3C7] font-display text-xl font-bold tracking-wider text-white party-stroke-text disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Play className="w-5 h-5 fill-current" />
-                  START ({connectedCount}/{room.maxPlayers})
+                  {room.status === 'finished' ? 'REMATCH' : 'START'} ({connectedCount}/{room.maxPlayers})
                 </button>
-                {!canHostStart && (
+                {startBlockReason && (
                   <span className="text-[10px] font-bold text-[#FFD859]">
-                    Need at least {requiredToStart} connected players to start
+                    {startBlockReason}
                   </span>
                 )}
               </div>
             ) : (
               <span className="px-4 py-2 rounded-xl bg-[#0A1730] border border-white/15 text-xs font-black uppercase tracking-wider text-[#FFD859]">
-                Waiting for Host…
+                {myRoomPlayer?.isReady ? 'Ready · Waiting for Host…' : 'Select Hero & Press Ready'}
               </span>
             )}
           </div>

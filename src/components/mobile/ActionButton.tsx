@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 
 export interface ActionButtonProps {
   label?: string;
@@ -105,7 +105,7 @@ export function ActionButton({
     };
   }, []);
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const handlePointerDown = (e: PointerEvent<HTMLButtonElement>) => {
     if (disabled || pointerIdRef.current !== null) return;
     e.preventDefault();
     e.stopPropagation();
@@ -120,7 +120,7 @@ export function ActionButton({
     onTap?.();
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const handlePointerUp = (e: PointerEvent<HTMLButtonElement>) => {
     if (pointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
     e.stopPropagation();

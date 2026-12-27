@@ -1,4 +1,3 @@
-/* eslint-disable no-undef */
 /**
  * Firebase Cloud Messaging (FCM) Web Push Service Worker.
  * Requires enabling Cloud Messaging + generating a Web Push VAPID key

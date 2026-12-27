@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 
 export interface VirtualJoystickProps {
   /** Outer joystick base diameter in pixels */
@@ -160,7 +160,7 @@ export function VirtualJoystick({
     [applyVisualOffset, deadzone, maxRadius]
   );
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (disabled || pointerIdRef.current !== null) return;
     e.preventDefault();
     e.stopPropagation();
@@ -178,7 +178,7 @@ export function VirtualJoystick({
     }
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (pointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
     e.stopPropagation();
@@ -188,7 +188,7 @@ export function VirtualJoystick({
     updateFromPointer(e.clientX, e.clientY);
   };
 
-  const handlePointerRelease = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerRelease = (e: PointerEvent<HTMLDivElement>) => {
     if (pointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
     e.stopPropagation();

@@ -1,18 +1,39 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Crosshair, Flame, Grid2x2, Lock, RotateCcw, RotateCw, Shield, Smartphone, Smile, Sparkles, Star, X, Zap } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import {
+  Crosshair,
+  Flame,
+  Grid2x2,
+  Lock,
+  LogOut,
+  RotateCcw,
+  RotateCw,
+  Shield,
+  Smartphone,
+  Smile,
+  Sparkles,
+  Star,
+  Trophy,
+  Users,
+  X,
+  Zap,
+} from 'lucide-react';
 import {
   ARENA_HEIGHT,
   ARENA_WIDTH,
   SNOW_DRIFTS,
   SNOW_OBSTACLES,
+  type SnowballCloneState,
+  type SnowballLightningBoltState,
   type SnowballMatchSnapshot,
   type SnowballPlayerState,
   type SnowballProjectile,
+  type SnowballZoneState,
 } from '../../shared/snowball.ts';
 import {
   SNOWBALL_SHOP_ITEMS,
   getSnowballCharacter,
 } from '../../shared/snowballCharacters.ts';
+import { CharacterPreview } from '../components/CharacterPreview.tsx';
 import { drawHeroCharacter } from './snowballCharacterDraw.ts';
 import { setSfxMuted, sfx } from './sfx.ts';
 import { useGameInput, useIsTouchDevice } from '../hooks/useGameInput.ts';
@@ -30,6 +51,7 @@ interface SnowballFightArenaProps {
   /** When provided, renders real authoritative server state & sends WS inputs */
   onlineState?: SnowballMatchSnapshot | null;
   onlineUid?: string | null;
+  isHost?: boolean;
   onOnlineInput?: (input: {
     moveX: number;
     moveY: number;
@@ -37,6 +59,11 @@ interface SnowballFightArenaProps {
     throwBall?: boolean;
     reload?: boolean;
   }) => void;
+  onOnlineAbility?: (abilityId: string, targetX?: number, targetY?: number) => void;
+  onOnlineShield?: () => void;
+  onPlayAgain?: () => void;
+  onBackToLobby?: () => void;
+  onLeaveGame?: () => void;
   onExit: () => void;
 }
 
@@ -122,7 +149,7 @@ const CHARACTER_STYLES: Record<
 };
 
 function getCharStyle(p: SnowballPlayerState, isMe: boolean) {
-  if (isMe) return CHARACTER_STYLES.you;
+  if (isMe) return CHARACTER_STYLES['you'];
   if (CHARACTER_STYLES[p.uid]) return CHARACTER_STYLES[p.uid];
   if (p.teamSide === 'a') return CHARACTER_STYLES['bot-3'];
   if (p.teamSide === 'b') return CHARACTER_STYLES['bot-2'];
@@ -208,13 +235,28 @@ export function SnowballFightArena({
   onMatchEnd,
   onlineState,
   onlineUid,
+  isHost = false,
   onOnlineInput,
+  onOnlineAbility,
+  onOnlineShield,
+  onPlayAgain,
+  onBackToLobby,
+  onLeaveGame,
   onExit,
 }: SnowballFightArenaProps) {
   const isOnline = Boolean(onOnlineInput && onlineUid);
   const isTouchDevice = useIsTouchDevice();
-  const activeHero = useMemo(() => getSnowballCharacter(selectedCharacterId), [selectedCharacterId]);
+  const myOnlinePlayer =
+    isOnline && onlineState ? onlineState.players.find((p) => p.uid === onlineUid) : null;
+  const resolvedCharacterId = myOnlinePlayer?.characterId ?? selectedCharacterId;
+  const activeHero = useMemo(
+    () => getSnowballCharacter(resolvedCharacterId),
+    [resolvedCharacterId]
+  );
   const shieldDef = SNOWBALL_SHOP_ITEMS[0];
+  const effectiveShieldOwned = isOnline
+    ? Boolean(myOnlinePlayer?.shieldOwned ?? shieldOwned)
+    : shieldOwned;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -272,6 +314,11 @@ export function SnowballFightArena({
   const onMatchEndRef = useRef(onMatchEnd);
   onMatchEndRef.current = onMatchEnd;
 
+  const seenEventIdsRef = useRef<Set<number>>(new Set());
+  const lastMatchIdRef = useRef<string | undefined>(undefined);
+  const onOnlineAbilityRef = useRef(onOnlineAbility);
+  onOnlineAbilityRef.current = onOnlineAbility;
+
   const [hud, setHud] = useState<{
     hp: number;
     maxHp: number;
@@ -282,14 +329,27 @@ export function SnowballFightArena({
     aliveCount: number;
     totalCount: number;
     remainingSec: number;
+    durationSec: number;
     winner: string | null;
+    winnerKind: 'player' | 'team' | 'draw' | null;
+    winnerUid: string | null;
+    winnerTeam: 'a' | 'b' | null;
     coinsEarned: number;
     abilityProgress: number[];
     abilityReady: boolean[];
     shieldCooldownSec: number;
     shieldProgress: number;
     shieldActive: boolean;
-    scoreboard: { uid: string; name: string; score: number; ko: number; team: string; alive: boolean }[];
+    scoreboard: {
+      uid: string;
+      name: string;
+      characterId?: string | undefined;
+      score: number;
+      ko: number;
+      team: string;
+      alive: boolean;
+      connected?: boolean | undefined;
+    }[];
   }>({
     hp: activeHero.maxHp,
     maxHp: activeHero.maxHp,
@@ -300,7 +360,11 @@ export function SnowballFightArena({
     aliveCount: 4,
     totalCount: 4,
     remainingSec: 60,
+    durationSec: 60,
     winner: null,
+    winnerKind: null,
+    winnerUid: null,
+    winnerTeam: null,
     coinsEarned: 0,
     abilityProgress: activeHero.abilities.map((a) => (a.chargeBased ? 0 : 1)),
     abilityReady: activeHero.abilities.map((a) => !a.chargeBased && !a.configurable),
@@ -331,27 +395,6 @@ export function SnowballFightArena({
 
   const onlineStateRef = useRef<SnowballMatchSnapshot | null>(onlineState ?? null);
   onlineStateRef.current = onlineState ?? null;
-  // Keep the two latest authoritative snapshots so rendering can smooth the 20Hz server updates.
-  const onlineRenderSnapshotsRef = useRef<{
-    previous: SnowballMatchSnapshot;
-    current: SnowballMatchSnapshot;
-    receivedAt: number;
-  } | null>(null);
-  if (!onlineState) {
-    onlineRenderSnapshotsRef.current = null;
-  } else if (!onlineRenderSnapshotsRef.current) {
-    onlineRenderSnapshotsRef.current = {
-      previous: onlineState,
-      current: onlineState,
-      receivedAt: performance.now(),
-    };
-  } else if (onlineRenderSnapshotsRef.current.current !== onlineState) {
-    onlineRenderSnapshotsRef.current = {
-      previous: onlineRenderSnapshotsRef.current.current,
-      current: onlineState,
-      receivedAt: performance.now(),
-    };
-  }
 
   const togglePause = useCallback(() => {
     setPaused((p) => !p);
@@ -385,7 +428,7 @@ export function SnowballFightArena({
 
   const handleTriggerAbility = useCallback(
     (idx: number) => {
-      if (pausedRef.current || isOnline) return;
+      if (pausedRef.current) return;
       const ab = activeHero.abilities[idx];
       if (!ab || ab.configurable) return;
       if (!hud.abilityReady[idx]) {
@@ -397,15 +440,27 @@ export function SnowballFightArena({
         setPortalModeAbilityIdx((prev) => (prev === idx ? null : idx));
         return;
       }
+      if (isOnline) {
+        onOnlineAbility?.(ab.id);
+        return;
+      }
       pendingAbilityQueueRef.current.push(idx);
     },
-    [activeHero.abilities, hud.abilityReady, isOnline]
+    [activeHero.abilities, hud.abilityReady, isOnline, onOnlineAbility]
   );
 
   const handleTriggerShield = useCallback(() => {
-    if (pausedRef.current || !shieldOwned || isOnline) return;
+    if (pausedRef.current || !effectiveShieldOwned) return;
+    if (isOnline) {
+      if (hud.shieldCooldownSec > 0) {
+        sfx.back();
+        return;
+      }
+      onOnlineShield?.();
+      return;
+    }
     pendingShieldRef.current = true;
-  }, [shieldOwned, isOnline]);
+  }, [effectiveShieldOwned, isOnline, hud.shieldCooldownSec, onOnlineShield]);
 
   const triggerEmote = useCallback(() => {
     const uid = isOnline && onlineUid ? onlineUid : 'you';
@@ -486,12 +541,12 @@ export function SnowballFightArena({
 
     let viewW = Math.max(320, container.clientWidth);
     let viewH = Math.max(320, container.clientHeight);
-    let dpr = Math.min(isOnline ? 1.25 : 2, window.devicePixelRatio || 1);
+    let dpr = Math.min(2, window.devicePixelRatio || 1);
 
     const syncSize = () => {
       viewW = Math.max(320, container.clientWidth);
       viewH = Math.max(320, container.clientHeight);
-      dpr = Math.min(isOnline ? 1.25 : 2, window.devicePixelRatio || 1);
+      dpr = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.round(viewW * dpr);
       canvas.height = Math.round(viewH * dpr);
     };
@@ -858,21 +913,57 @@ export function SnowballFightArena({
 
       ctx.save();
       ctx.translate(p.x, p.y - bob);
+      if (isOnline && p.connected === false) {
+        ctx.globalAlpha = 0.45;
+      }
 
-      // Render equipped hero with distinct stylized design for all 12 characters!
-      if (isMe && !isOnline) {
-        drawHeroCharacter(ctx, activeHero, p.aimAngle, animTime, speedEst > 0.4, p.ammo, {
-          shieldActive: shieldActiveMs > 0 || damageWardMs > 0,
-          blazing: blazingAuraMs > 0,
-          wingsActive: wingsActiveMs > 0,
-          healing: healingSnowMs > 0,
-          dashing:
-            dashActiveMs > 0 || crushActiveMs > 0 || fireDashMs > 0 || slideActiveMs > 0 || homingDashMs > 0,
-          frozen: (frozenUntil.get(p.uid) ?? 0) > animTime,
-          cursed: (cursedUntil.get(p.uid) ?? 0) > animTime,
-        });
+      const drawHeroChar = Boolean(p.characterId || (isMe && !isOnline));
+      const heroDef = drawHeroChar
+        ? getSnowballCharacter(p.characterId || activeHero.id)
+        : null;
+
+      // Render every real player with their own distinct hero design & synced effect flags!
+      if (heroDef) {
+        const visualFlags = isOnline
+          ? {
+              shieldActive: Boolean(p.effects?.shieldActive || p.effects?.wardActive),
+              blazing: Boolean(p.effects?.blazing),
+              wingsActive: Boolean(p.effects?.wingsActive),
+              healing: Boolean(p.effects?.healing),
+              dashing: Boolean(p.effects?.dashing),
+              frozen: Boolean(p.effects?.frozen),
+              cursed: Boolean(p.effects?.cursed),
+              slowed: Boolean(p.effects?.slowed),
+            }
+          : isMe
+            ? {
+                shieldActive: shieldActiveMs > 0 || damageWardMs > 0,
+                blazing: blazingAuraMs > 0,
+                wingsActive: wingsActiveMs > 0,
+                healing: healingSnowMs > 0,
+                dashing:
+                  dashActiveMs > 0 ||
+                  crushActiveMs > 0 ||
+                  fireDashMs > 0 ||
+                  slideActiveMs > 0 ||
+                  homingDashMs > 0,
+                frozen: (frozenUntil.get(p.uid) ?? 0) > animTime,
+                cursed: (cursedUntil.get(p.uid) ?? 0) > animTime,
+              }
+            : {
+                frozen: (frozenUntil.get(p.uid) ?? 0) > animTime,
+                cursed: (cursedUntil.get(p.uid) ?? 0) > animTime,
+              };
+        drawHeroCharacter(ctx, heroDef, p.aimAngle, animTime, speedEst > 0.4, p.ammo, visualFlags);
+        if (isOnline && p.effects?.stunned) {
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.arc(0, -18, 22 + Math.sin(animTime * 16) * 2, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       } else {
-        // Cute stubby feet
+        // Cute stubby feet (offline practice bots)
         const stride = speedEst > 0.4 ? Math.sin(animTime * 15) * 5 : 0;
         ctx.fillStyle = style.belly;
         ctx.strokeStyle = '#182436';
@@ -1025,9 +1116,11 @@ export function SnowballFightArena({
       ctx.textAlign = 'left';
       ctx.lineWidth = 3.5;
       ctx.strokeStyle = '#0D213F';
-      ctx.strokeText(p.displayName, barX, barY - 4);
-      ctx.fillStyle = isMe ? '#8EFF69' : '#FFE36E';
-      ctx.fillText(p.displayName, barX, barY - 4);
+      const label =
+        isOnline && p.connected === false ? `${p.displayName} (sync)` : p.displayName;
+      ctx.strokeText(label, barX, barY - 4);
+      ctx.fillStyle = isMe ? '#8EFF69' : p.connected === false ? '#94a3b8' : '#FFE36E';
+      ctx.fillText(label, barX, barY - 4);
 
       // HP Bar Track
       ctx.fillStyle = '#2D1A1A';
@@ -1053,8 +1146,25 @@ export function SnowballFightArena({
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText(String(Math.round(p.hp)), barX + barW / 2, barY + 9);
 
-      // Square Mini Avatar Portrait beside HP bar
-      drawMiniAvatarHead(barX - 24, barY - 12, 22, style);
+      // Square Mini Avatar Badge beside HP bar (hero emblem for players, cute head for bots)
+      if (p.characterId || (isMe && !isOnline)) {
+        const heroBadge = getSnowballCharacter(p.characterId || activeHero.id);
+        ctx.save();
+        ctx.fillStyle = heroBadge.visual.primaryColor;
+        ctx.strokeStyle = heroBadge.visual.accentColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(barX - 24, barY - 12, 22, 22, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = '900 11px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText(heroBadge.name.slice(0, 1).toUpperCase(), barX - 13, barY + 3);
+        ctx.restore();
+      } else {
+        drawMiniAvatarHead(barX - 24, barY - 12, 22, style);
+      }
 
       // Floating Emote Sticker if active
       const emote = emotesRef.current.find((e) => e.uid === p.uid);
@@ -1146,7 +1256,11 @@ export function SnowballFightArena({
     const drawWorld = (
       players: SnowballPlayerState[],
       balls: SpecialBall[],
-      meUid: string
+      meUid: string,
+      activeZones: (ArenaZone | SnowballZoneState)[],
+      activeBolts: (LightningBolt | SnowballLightningBoltState)[],
+      activeClones: SnowballCloneState[],
+      activeHomingTarget: string | null
     ) => {
       const me = players.find((p) => p.uid === meUid) ?? players[0];
 
@@ -1300,8 +1414,8 @@ export function SnowballFightArena({
       ctx.restore();
 
       // 4.5 Active ability zones (Blizzard, Snowstorm, Blazing Storm, Snow Trap, Snowquake)
-      for (const z of zones) {
-        const t = Math.max(0, z.life / z.maxLife);
+      for (const z of activeZones) {
+        const t = Math.max(0, z.life / Math.max(0.01, z.maxLife));
         ctx.save();
         if (z.kind === 'blazing-storm') {
           ctx.fillStyle = `rgba(249, 115, 22, ${0.24 * t})`;
@@ -1351,8 +1465,8 @@ export function SnowballFightArena({
       }
 
       // Target Lock Reticle during Target Dash
-      if (homingDashMs > 0 && homingTargetUid && !isOnline) {
-        const locked = players.find((pl) => pl.uid === homingTargetUid && pl.alive);
+      if (activeHomingTarget) {
+        const locked = players.find((pl) => pl.uid === activeHomingTarget && pl.alive);
         if (locked) {
           ctx.save();
           ctx.translate(locked.x, locked.y);
@@ -1369,7 +1483,7 @@ export function SnowballFightArena({
       }
 
       // Portal destination highlight hint when selecting teleport spot
-      if (portalModeRef.current !== null && !isOnline) {
+      if (portalModeRef.current !== null) {
         ctx.save();
         ctx.strokeStyle = 'rgba(192, 132, 252, 0.85)';
         ctx.lineWidth = 4;
@@ -1379,7 +1493,7 @@ export function SnowballFightArena({
         ctx.restore();
       }
 
-      // 5. Depth-sorted Blocks + Players + Sandy Clone
+      // 5. Depth-sorted Blocks + Players + Decoy Clones
       type Drawable = { sortY: number; draw: () => void };
       const drawables: Drawable[] = [];
 
@@ -1390,14 +1504,21 @@ export function SnowballFightArena({
         });
       });
 
-      if (decoyClone && !isOnline) {
-        const cloneRef = decoyClone;
+      for (const cloneRef of activeClones) {
         drawables.push({
           sortY: cloneRef.y + 12,
           draw: () => {
             ctx.save();
             ctx.translate(cloneRef.x, cloneRef.y);
-            drawHeroCharacter(ctx, activeHero, 0, animTime, false, 0, { isClone: true });
+            drawHeroCharacter(
+              ctx,
+              getSnowballCharacter(cloneRef.characterId || activeHero.id),
+              0,
+              animTime,
+              false,
+              0,
+              { isClone: true }
+            );
             ctx.restore();
           },
         });
@@ -1520,8 +1641,8 @@ export function SnowballFightArena({
       }
 
       // 7.5 Sky-to-Target Lightning Bolts
-      for (const bolt of lightningBolts) {
-        const alpha = Math.max(0, bolt.life / bolt.maxLife);
+      for (const bolt of activeBolts) {
+        const alpha = Math.max(0, bolt.life / Math.max(0.01, bolt.maxLife));
         ctx.save();
         ctx.globalAlpha = alpha;
         // Electric impact ring on ground
@@ -1619,9 +1740,82 @@ export function SnowballFightArena({
       if (isOnline && onOnlineInput && onlineUid) {
         const snap = onlineStateRef.current;
         const me = snap?.players.find((p) => p.uid === onlineUid);
+        const myHeroDef = getSnowballCharacter(me?.characterId ?? activeHero.id);
         const aimAngle = computeAimAngle(me, snap?.players ?? [], input);
 
-        if (now - lastOnlineSend > 45 && !pausedRef.current) {
+        // Reset local FX & event dedupe cache cleanly on every fresh match / rematch!
+        if (snap?.matchId && snap.matchId !== lastMatchIdRef.current) {
+          lastMatchIdRef.current = snap.matchId;
+          seenEventIdsRef.current.clear();
+          popups.length = 0;
+          particles.length = 0;
+          slashes.length = 0;
+          emotesRef.current = [];
+          rewardedMatchRef.current = false;
+          screenFlash = 0;
+          shake = 0;
+          setPortalModeAbilityIdx(null);
+          setSkillsDrawerOpen(false);
+          setPaused(false);
+        }
+
+        // Tick local popup/flash decay in online mode too
+        screenFlash = Math.max(0, screenFlash - dt * 3.4);
+        for (let i = popups.length - 1; i >= 0; i--) {
+          popups[i].y -= 32 * dt;
+          popups[i].life -= dt;
+          if (popups[i].life <= 0) popups.splice(i, 1);
+        }
+
+        // Consume server-synced FX events once each
+        if (snap?.events) {
+          for (const ev of snap.events) {
+            if (seenEventIdsRef.current.has(ev.id)) continue;
+            seenEventIdsRef.current.add(ev.id);
+            if (seenEventIdsRef.current.size > 400) {
+              const first = seenEventIdsRef.current.values().next().value;
+              if (typeof first === 'number') seenEventIdsRef.current.delete(first);
+            }
+            if (ev.text) {
+              popups.push({ x: ev.x, y: ev.y, text: ev.text, color: ev.color, life: 0.9 });
+            }
+            if (ev.flash) screenFlash = 1;
+            if (ev.shake) shake = Math.max(shake, ev.shake);
+            if (ev.sfx === 'throw') sfx.throwBall();
+            else if (ev.sfx === 'hit') {
+              sfx.hit();
+              spawnPuffs(ev.x, ev.y, 'snow', 7);
+            } else if (ev.sfx === 'ko') {
+              sfx.ko();
+              spawnPuffs(ev.x, ev.y, 'cocoa', 11);
+            } else if (ev.sfx === 'portal') {
+              sfx.portal();
+              spawnPuffs(ev.x, ev.y, 'snow', 9);
+            } else if (ev.sfx === 'lightning') {
+              sfx.lightning();
+              spawnPuffs(ev.x, ev.y, 'cocoa', 9);
+            } else if (ev.sfx === 'dash') sfx.dash();
+            else if (ev.sfx === 'blast') sfx.blast();
+            else if (ev.sfx === 'bell') sfx.bell();
+            else if (ev.sfx === 'flip') sfx.flip();
+            else if (ev.sfx === 'win') sfx.win();
+          }
+        }
+
+        if (snap?.phase === 'finished' && !rewardedMatchRef.current) {
+          rewardedMatchRef.current = true;
+          const won =
+            snap.winnerKind === 'player'
+              ? snap.winnerUid === onlineUid
+              : snap.winnerKind === 'team'
+                ? Boolean(me && me.teamSide === snap.winnerTeam)
+                : false;
+          const earned = Math.min(250, Math.max(40, (won ? 120 : 45) + (me?.eliminations ?? 0) * 15));
+          onMatchEndRef.current?.(earned);
+          sfx.win();
+        }
+
+        if (now - lastOnlineSend > 45 && !pausedRef.current && snap?.phase !== 'finished') {
           onOnlineInput({
             moveX: input.moveX,
             moveY: input.moveY,
@@ -1637,52 +1831,72 @@ export function SnowballFightArena({
         }
 
         if (snap) {
-          // Blend positions from the previous snapshot to the latest over one 20Hz tick.
-          // This is visual-only; the server remains authoritative for movement and collisions.
-          const renderBuffer = onlineRenderSnapshotsRef.current;
-          const blend = renderBuffer
-            ? Math.max(0, Math.min(1, (now - renderBuffer.receivedAt) / 50))
-            : 1;
-          const renderPlayers = renderBuffer
-            ? snap.players.map((player) => {
-                const previous = renderBuffer.previous.players.find((candidate) => candidate.uid === player.uid);
-                if (!previous) return player;
-                return {
-                  ...player,
-                  x: previous.x + (player.x - previous.x) * blend,
-                  y: previous.y + (player.y - previous.y) * blend,
-                };
-              })
-            : snap.players;
-          drawWorld(renderPlayers, snap.projectiles, onlineUid);
-          if (now - lastHudUpdate > 110) {
+          drawWorld(
+            snap.players,
+            snap.projectiles,
+            onlineUid,
+            snap.zones ?? [],
+            snap.lightningBolts ?? [],
+            snap.clones ?? [],
+            me?.effects?.homingTargetUid ?? null
+          );
+          if (now - lastHudUpdate > 100) {
             lastHudUpdate = now;
+            const myShieldCdMs = me?.shieldCooldownMs ?? 0;
+            const wonOnline =
+              snap.phase === 'finished'
+                ? snap.winnerKind === 'player'
+                  ? snap.winnerUid === onlineUid
+                  : snap.winnerKind === 'team'
+                    ? Boolean(me && me.teamSide === snap.winnerTeam)
+                    : false
+                : false;
+            const onlineCoins =
+              snap.phase === 'finished'
+                ? Math.min(250, Math.max(40, (wonOnline ? 120 : 45) + (me?.eliminations ?? 0) * 15))
+                : 0;
             setHud({
               hp: me?.hp ?? 0,
-              maxHp: me?.maxHp ?? 100,
+              maxHp: me?.maxHp ?? myHeroDef.maxHp,
               ammo: me?.ammo ?? 0,
-              maxAmmo: me?.maxAmmo ?? 6,
+              maxAmmo: me?.maxAmmo ?? myHeroDef.ammoMax,
               score: me?.score ?? 0,
               ko: me?.eliminations ?? 0,
               aliveCount: snap.players.filter((p) => p.alive).length,
               totalCount: snap.players.length,
               remainingSec: Math.ceil(snap.remainingMs / 1000),
+              durationSec: Math.max(1, Math.round((snap.durationMs ?? 60_000) / 1000)),
               winner: snap.winnerLabel,
-              coinsEarned: 0,
-              abilityProgress: activeHero.abilities.map((a) => (a.chargeBased ? 0 : 1)),
-              abilityReady: activeHero.abilities.map(() => false),
-              shieldCooldownSec: 0,
-              shieldProgress: 1,
-              shieldActive: false,
+              winnerKind: snap.winnerKind ?? null,
+              winnerUid: snap.winnerUid ?? null,
+              winnerTeam: snap.winnerTeam ?? null,
+              coinsEarned: onlineCoins,
+              abilityProgress: myHeroDef.abilities.map((ab, i) => {
+                if (ab.configurable) return 0;
+                const cd = me?.abilityCooldownsMs?.[i] ?? 0;
+                return Math.max(0, Math.min(1, 1 - cd / Math.max(1, ab.cooldownMs)));
+              }),
+              abilityReady: myHeroDef.abilities.map((ab, i) => {
+                if (ab.configurable || !me?.alive || snap.phase !== 'active') return false;
+                return (me?.abilityCooldownsMs?.[i] ?? 0) <= 0;
+              }),
+              shieldCooldownSec: Math.ceil(myShieldCdMs / 1000),
+              shieldProgress: Math.max(
+                0,
+                Math.min(1, 1 - myShieldCdMs / Math.max(1, shieldDef.cooldownMs))
+              ),
+              shieldActive: Boolean(me?.effects?.shieldActive),
               scoreboard: [...snap.players]
-                .sort((a, b) => b.score - a.score)
+                .sort((a, b) => b.score - a.score || b.eliminations - a.eliminations)
                 .map((p) => ({
                   uid: p.uid,
                   name: p.displayName,
+                  characterId: p.characterId,
                   score: p.score,
                   ko: p.eliminations,
                   team: p.teamSide,
                   alive: p.alive,
+                  connected: p.connected,
                 })),
             });
           }
@@ -2400,10 +2614,44 @@ export function SnowballFightArena({
           }
         }
 
-        drawWorld(localPlayers, localBalls, 'you');
+        drawWorld(
+          localPlayers,
+          localBalls,
+          'you',
+          zones,
+          lightningBolts,
+          decoyClone
+            ? [
+                {
+                  id: 0,
+                  ownerUid: 'you',
+                  characterId: activeHero.id,
+                  x: decoyClone.x,
+                  y: decoyClone.y,
+                  life: decoyClone.life,
+                },
+              ]
+            : [],
+          homingDashMs > 0 ? homingTargetUid : null
+        );
 
         if (now - lastHudUpdate > 110) {
           lastHudUpdate = now;
+          const offlineTop = [...localPlayers].sort((a, b) => b.score - a.score)[0];
+          const offlineWinnerKind: 'player' | 'team' | 'draw' | null =
+            phase !== 'finished'
+              ? null
+              : winnerLabel === 'Draw!' || winnerLabel === 'Tie Match!'
+                ? 'draw'
+                : modeId === 'team-battle'
+                  ? 'team'
+                  : 'player';
+          const offlineWinnerTeam: 'a' | 'b' | null =
+            offlineWinnerKind === 'team'
+              ? winnerLabel?.includes('Crimson')
+                ? 'a'
+                : 'b'
+              : null;
           setHud({
             hp: me.hp,
             maxHp: me.maxHp,
@@ -2414,7 +2662,11 @@ export function SnowballFightArena({
             aliveCount: localPlayers.filter((p) => p.alive).length,
             totalCount: localPlayers.length,
             remainingSec: Math.ceil(remainingMs / 1000),
+            durationSec: 60,
             winner: winnerLabel,
+            winnerKind: offlineWinnerKind,
+            winnerUid: offlineWinnerKind === 'player' ? offlineTop?.uid ?? null : null,
+            winnerTeam: offlineWinnerTeam,
             coinsEarned: coinsEarnedForMatch,
             abilityProgress: activeHero.abilities.map((ab, i) =>
               ab.configurable ? 0 : Math.max(0, Math.min(1, 1 - abilityCdMs[i] / Math.max(1, ab.cooldownMs)))
@@ -2424,14 +2676,16 @@ export function SnowballFightArena({
             shieldProgress: Math.max(0, Math.min(1, 1 - shieldCdMs / Math.max(1, shieldDef.cooldownMs))),
             shieldActive: shieldActiveMs > 0,
             scoreboard: [...localPlayers]
-              .sort((a, b) => b.score - a.score)
+              .sort((a, b) => b.score - a.score || b.eliminations - a.eliminations)
               .map((p) => ({
                 uid: p.uid,
                 name: p.displayName,
+                characterId: p.uid === 'you' ? activeHero.id : undefined,
                 score: p.score,
                 ko: p.eliminations,
                 team: p.teamSide,
                 alive: p.alive,
+                connected: true,
               })),
           });
         }
@@ -2447,23 +2701,28 @@ export function SnowballFightArena({
     };
   }, [isOnline, onlineUid, onOnlineInput, modeId, localPlayerName, runKey, gameInput, activeHero, shieldOwned, shieldDef]);
 
-  const updatePointerTarget = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const updatePointerTarget = (e: PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     mouseScreenRef.current.x = e.clientX - rect.left;
     mouseScreenRef.current.y = e.clientY - rect.top;
     mouseScreenRef.current.active = true;
   };
 
-  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    // Handle Jossy / Kweku Portal destination tap selection
-    if (portalModeRef.current !== null && !isOnline) {
+  const handleCanvasPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
+    // Handle Jossy / Kweku / Chris Force Portal destination tap selection (online & offline!)
+    if (portalModeRef.current !== null) {
       const rect = e.currentTarget.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       const cam = cameraRef.current;
       const wx = cam.x + (sx - rect.width / 2) / cam.zoom;
       const wy = cam.y + (sy - rect.height / 2) / cam.zoom;
-      pendingPortalTargetRef.current = { idx: portalModeRef.current, x: wx, y: wy };
+      if (isOnline) {
+        const ab = activeHero.abilities[portalModeRef.current];
+        if (ab) onOnlineAbilityRef.current?.(ab.id, wx, wy);
+      } else {
+        pendingPortalTargetRef.current = { idx: portalModeRef.current, x: wx, y: wy };
+      }
       setPortalModeAbilityIdx(null);
       return;
     }
@@ -2481,13 +2740,13 @@ export function SnowballFightArena({
     }
   };
 
-  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handleCanvasPointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
     if (e.pointerType === 'mouse' || canvasPointerIdRef.current === e.pointerId) {
       updatePointerTarget(e);
     }
   };
 
-  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handleCanvasPointerUp = (e: PointerEvent<HTMLCanvasElement>) => {
     if (canvasPointerIdRef.current === e.pointerId) {
       canvasPointerIdRef.current = null;
       try {
@@ -2501,7 +2760,7 @@ export function SnowballFightArena({
     }
   };
 
-  const timerPct = Math.max(0, Math.min(1, hud.remainingSec / 60));
+  const timerPct = Math.max(0, Math.min(1, hud.remainingSec / Math.max(1, hud.durationSec)));
   const ammoPct = hud.ammo / Math.max(1, hud.maxAmmo);
 
   return (
@@ -2514,7 +2773,7 @@ export function SnowballFightArena({
       onToggleMute={() => setMuted((m) => !m)}
       paused={paused}
       onTogglePause={togglePause}
-      onRestart={!isOnline ? handleRestart : undefined}
+      {...(!isOnline ? { onRestart: handleRestart } : {})}
       onExit={onExit}
       showControlsToggle
       controlsVisible={showTouchControls}
@@ -2642,8 +2901,8 @@ export function SnowballFightArena({
           </div>
         )}
 
-        {/* Character Special Abilities + Purchasable Frost Shield Dock */}
-        {!isOnline && !hud.winner && (() => {
+        {/* Character Special Abilities + Purchasable Frost Shield Dock (Online & Offline!) */}
+        {!hud.winner && (() => {
           const hasSkillDrawer = activeHero.abilities.length > 5;
           // Surface up to 3 signature action skills (Lightning / Target Dash / Shooting Blast first, then hero's earliest playable skills)
           const quickIndices: number[] = [];
@@ -2793,13 +3052,13 @@ export function SnowballFightArena({
                 {/* Purchasable Frost Shield Slot */}
                 <button
                   type="button"
-                  disabled={!shieldOwned}
+                  disabled={!effectiveShieldOwned}
                   onClick={handleTriggerShield}
                   aria-label="Frost Shield"
                   className={`relative rounded-2xl border-2 flex flex-col items-center justify-center shrink-0 transition-transform active:scale-95 ${
                     isShortLandscape ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
                   } ${
-                    !shieldOwned
+                    !effectiveShieldOwned
                       ? 'bg-[#0f172a]/80 border-slate-600/60 text-slate-400 cursor-not-allowed'
                       : hud.shieldActive
                         ? 'bg-[#0284c7] border-[#e0f2fe] text-white'
@@ -2808,13 +3067,13 @@ export function SnowballFightArena({
                           : 'bg-[#091529]/85 border-white/20 text-slate-300'
                   }`}
                 >
-                  {shieldOwned ? (
+                  {effectiveShieldOwned ? (
                     <Shield className={isShortLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
                   ) : (
                     <Lock className={isShortLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
                   )}
                   <span className="text-[6.2px] font-black uppercase leading-none mt-0.5">
-                    {!shieldOwned ? 'SHOP' : hud.shieldCooldownSec > 0 ? `${hud.shieldCooldownSec}s` : 'SHIELD'}
+                    {!effectiveShieldOwned ? 'SHOP' : hud.shieldCooldownSec > 0 ? `${hud.shieldCooldownSec}s` : 'SHIELD'}
                   </span>
                 </button>
               </div>
@@ -2901,45 +3160,201 @@ export function SnowballFightArena({
           </div>
         )}
 
-        {/* Cheerful Cartoon Match Complete Modal */}
-        {hud.winner && (
-          <div className="absolute inset-0 z-40 bg-[rgba(10,36,76,0.68)] flex items-center justify-center p-4">
-            <div className="max-w-sm w-full party-card rounded-[32px] p-6 sm:p-7 text-center space-y-4">
-              <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#1C66BD] border-2 border-[#0B2852] text-[#FFE46B] text-[11px] font-black uppercase tracking-[0.18em]">
-                <Star className="w-3.5 h-3.5 fill-current" />
-                Match Complete
-              </div>
-              <h3 className="font-display text-3xl font-bold text-[#102B54]">{hud.winner}</h3>
-              {hud.coinsEarned > 0 && (
-                <p className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#fef3c7] border border-[#f59e0b] text-xs font-black text-[#92400e]">
-                  +{hud.coinsEarned} Coins Earned!
-                </p>
-              )}
-              <div className="divide-y divide-[#163A6B]/12 text-xs font-bold tabular-nums text-left bg-[#DCEEFF] border-2 border-[#163A6B]/20 rounded-2xl px-4 py-1">
-                {hud.scoreboard.map((row, idx) => (
-                  <div key={row.uid} className="py-2 flex items-center justify-between">
-                    <span className="text-[#0F2A52] truncate">
-                      {idx + 1}. {row.name}
-                    </span>
-                    <span className="text-[#C86E00] shrink-0 ml-2">
-                      {row.score} pts · {row.ko} KO
-                    </span>
+        {/* Complete Multiplayer & Solo Match-End Screen */}
+        {hud.winner && (() => {
+          const isDraw = hud.winnerKind === 'draw';
+          const isTeamWin = hud.winnerKind === 'team';
+          const myUidKey = isOnline && onlineUid ? onlineUid : 'you';
+          const meRow = hud.scoreboard.find((r) => r.uid === myUidKey);
+          const iWon = isDraw
+            ? false
+            : isTeamWin
+              ? Boolean(meRow && meRow.team === hud.winnerTeam)
+              : hud.winnerUid === myUidKey;
+
+          return (
+            <div className="absolute inset-0 z-40 bg-[rgba(6,18,40,0.78)] flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+              <div className="max-w-md w-full party-card rounded-[30px] p-5 sm:p-6 text-center space-y-4 my-auto shadow-[0_24px_60px_rgba(0,0,0,0.55)]">
+                {/* Match Victory / Draw Badge */}
+                <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#1C66BD] border-2 border-[#0B2852] text-[#FFE46B] text-[10px] font-black uppercase tracking-[0.18em]">
+                  {isDraw ? (
+                    <Users className="w-3.5 h-3.5" />
+                  ) : (
+                    <Trophy className="w-3.5 h-3.5" />
+                  )}
+                  {isDraw ? 'Match Draw' : isTeamWin ? 'Team Victory' : 'Match Complete'}
+                </div>
+
+                {/* Winner Headline */}
+                <div className="space-y-1">
+                  <h3 className="font-display text-3xl sm:text-4xl font-bold text-[#102B54] leading-tight">
+                    {hud.winner}
+                  </h3>
+                  {!isDraw && (
+                    <p
+                      className={`text-xs font-black uppercase tracking-wider ${
+                        iWon ? 'text-[#15803d]' : 'text-[#475569]'
+                      }`}
+                    >
+                      {iWon
+                        ? isTeamWin
+                          ? 'Your team claimed victory!'
+                          : 'You finished #1!'
+                        : isTeamWin
+                          ? `${hud.winnerTeam === 'a' ? 'Crimson' : 'Evergreen'} Squad won`
+                          : 'Final Match Standings'}
+                    </p>
+                  )}
+                </div>
+
+                {hud.coinsEarned > 0 && (
+                  <p className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#fef3c7] border border-[#f59e0b] text-xs font-black text-[#92400e]">
+                    <Star className="w-3.5 h-3.5 fill-current" />
+                    +{hud.coinsEarned} Coins Earned!
+                  </p>
+                )}
+
+                {/* Ranked Scoreboard with Heroes, Teams, Scores & KOs */}
+                <div className="space-y-1.5 text-left bg-[#DCEEFF] border-2 border-[#163A6B]/25 rounded-2xl p-2.5 max-h-[40vh] overflow-y-auto">
+                  {hud.scoreboard.map((row, idx) => {
+                    const isMeRow = row.uid === myUidKey;
+                    const isWinnerRow = isTeamWin
+                      ? row.team === hud.winnerTeam
+                      : !isDraw && (row.uid === hud.winnerUid || idx === 0);
+                    const heroDef = row.characterId
+                      ? getSnowballCharacter(row.characterId)
+                      : null;
+                    return (
+                      <div
+                        key={row.uid}
+                        className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 border ${
+                          isWinnerRow
+                            ? 'bg-[#fef9c3] border-[#eab308]'
+                            : isMeRow
+                              ? 'bg-white border-[#38bdf8]'
+                              : 'bg-white/75 border-[#163A6B]/12'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`w-6 h-6 rounded-lg text-[11px] font-black flex items-center justify-center shrink-0 tabular-nums ${
+                              idx === 0
+                                ? 'bg-[#eab308] text-[#422006]'
+                                : idx === 1
+                                  ? 'bg-[#94a3b8] text-white'
+                                  : idx === 2
+                                    ? 'bg-[#b45309] text-white'
+                                    : 'bg-[#cbd5e1] text-[#1e293b]'
+                            }`}
+                          >
+                            #{idx + 1}
+                          </span>
+                          {heroDef && (
+                            <CharacterPreview
+                              character={heroDef}
+                              size="sm"
+                              className="!w-8 !h-8 shrink-0 border-[#163A6B]/30"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-black text-[#0F2A52] truncate max-w-[115px] sm:max-w-[140px]">
+                                {row.name}
+                              </span>
+                              {isMeRow && (
+                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-[#0284c7] text-white">
+                                  You
+                                </span>
+                              )}
+                              {isWinnerRow && (
+                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-[#ca8a04] text-white">
+                                  Win
+                                </span>
+                              )}
+                              {isOnline && row.connected === false && (
+                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-[#64748b] text-white">
+                                  Off
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#475569]">
+                              {heroDef && <span className="truncate">{heroDef.name}</span>}
+                              {row.team !== 'none' && (
+                                <span
+                                  className={`uppercase font-black ${
+                                    row.team === 'a' ? 'text-[#b91c1c]' : 'text-[#15803d]'
+                                  }`}
+                                >
+                                  {row.team === 'a' ? 'Crimson' : 'Evergreen'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0 tabular-nums">
+                          <p className="text-xs font-black text-[#C86E00] leading-tight">
+                            {row.score} pts
+                          </p>
+                          <p className="text-[10px] font-bold text-[#475569] leading-tight">
+                            {row.ko} KO
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Action Buttons: Play Again, Back to Lobby, Leave Game */}
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sfx.portal();
+                      if (isOnline) onPlayAgain?.();
+                      else handleRestart();
+                    }}
+                    className="game-btn-gold w-full py-3 rounded-2xl border-[3px] border-[#6E3B00] inline-flex items-center justify-center gap-2 text-xs sm:text-sm font-black uppercase tracking-wider"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    {isOnline && !isHost ? 'Ready for Rematch' : 'Play Again'}
+                  </button>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    {isOnline && onBackToLobby && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sfx.click();
+                          onBackToLobby();
+                        }}
+                        className="game-btn-blue py-2.5 px-3 rounded-2xl border-2 border-[#0b2852] inline-flex items-center justify-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-white"
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        Back to Lobby
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sfx.back();
+                        if (onLeaveGame) onLeaveGame();
+                        else onExit();
+                      }}
+                      className={`game-btn-slate py-2.5 px-3 rounded-2xl border-2 border-[#0f2947] inline-flex items-center justify-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-white ${
+                        !(isOnline && onBackToLobby) ? 'col-span-2' : ''
+                      }`}
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Leave Game
+                    </button>
                   </div>
-                ))}
+                </div>
               </div>
-              {!isOnline && (
-                <button
-                  type="button"
-                  onClick={handleRestart}
-                  className="game-btn-gold w-full py-3.5 rounded-2xl border-[3px] border-[#6E3B00] inline-flex items-center justify-center gap-2 text-sm font-black uppercase tracking-wider"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  Play Again
-                </button>
-              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
         {/* Portrait Phone Rotate-to-Landscape Overlay */}
         {isPortraitMobile && !dismissedRotatePrompt && (
           <div className="fixed inset-0 z-50 bg-[#061224]/95 flex flex-col items-center justify-center p-6 text-center gap-5">
