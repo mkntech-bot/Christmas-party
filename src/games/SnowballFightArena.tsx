@@ -486,12 +486,12 @@ export function SnowballFightArena({
 
     let viewW = Math.max(320, container.clientWidth);
     let viewH = Math.max(320, container.clientHeight);
-    let dpr = Math.min(2, window.devicePixelRatio || 1);
+    let dpr = Math.min(isOnline ? 1.25 : 2, window.devicePixelRatio || 1);
 
     const syncSize = () => {
       viewW = Math.max(320, container.clientWidth);
       viewH = Math.max(320, container.clientHeight);
-      dpr = Math.min(2, window.devicePixelRatio || 1);
+      dpr = Math.min(isOnline ? 1.25 : 2, window.devicePixelRatio || 1);
       canvas.width = Math.round(viewW * dpr);
       canvas.height = Math.round(viewH * dpr);
     };
