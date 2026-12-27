@@ -395,6 +395,31 @@ export function SnowballFightArena({
 
   const onlineStateRef = useRef<SnowballMatchSnapshot | null>(onlineState ?? null);
   onlineStateRef.current = onlineState ?? null;
+  const onlineRenderSnapshotsRef = useRef<{
+    previous: SnowballMatchSnapshot | null;
+    current: SnowballMatchSnapshot | null;
+    receivedAt: number;
+  }>({ previous: null, current: onlineState ?? null, receivedAt: performance.now() });
+
+  useEffect(() => {
+    if (!isOnline || !onlineState) return;
+    const snapshots = onlineRenderSnapshotsRef.current;
+    if (snapshots.current?.matchId !== onlineState.matchId) {
+      onlineRenderSnapshotsRef.current = {
+        previous: onlineState,
+        current: onlineState,
+        receivedAt: performance.now(),
+      };
+      return;
+    }
+    if (snapshots.current !== onlineState) {
+      onlineRenderSnapshotsRef.current = {
+        previous: snapshots.current,
+        current: onlineState,
+        receivedAt: performance.now(),
+      };
+    }
+  }, [isOnline, onlineState]);
 
   const togglePause = useCallback(() => {
     setPaused((p) => !p);
@@ -541,12 +566,12 @@ export function SnowballFightArena({
 
     let viewW = Math.max(320, container.clientWidth);
     let viewH = Math.max(320, container.clientHeight);
-    let dpr = Math.min(2, window.devicePixelRatio || 1);
+    let dpr = Math.min(isOnline ? 1.25 : 2, window.devicePixelRatio || 1);
 
     const syncSize = () => {
       viewW = Math.max(320, container.clientWidth);
       viewH = Math.max(320, container.clientHeight);
-      dpr = Math.min(2, window.devicePixelRatio || 1);
+      dpr = Math.min(isOnline ? 1.25 : 2, window.devicePixelRatio || 1);
       canvas.width = Math.round(viewW * dpr);
       canvas.height = Math.round(viewH * dpr);
     };
@@ -1831,8 +1856,28 @@ export function SnowballFightArena({
         }
 
         if (snap) {
+          // The server simulates at 20Hz. Blend player positions between snapshots
+          // so the online canvas does not visibly jump on every network update.
+          const renderSnapshots = onlineRenderSnapshotsRef.current;
+          const previousSnapshot = renderSnapshots.previous;
+          const currentSnapshot = renderSnapshots.current;
+          const blend = Math.max(0, Math.min(1, (performance.now() - renderSnapshots.receivedAt) / 50));
+          const previousPlayersByUid = new Map(
+            (previousSnapshot?.matchId === snap.matchId ? previousSnapshot.players : []).map((p) => [p.uid, p])
+          );
+          const renderPlayers = currentSnapshot?.matchId === snap.matchId
+            ? currentSnapshot.players.map((player) => {
+                const previous = previousPlayersByUid.get(player.uid);
+                if (!previous) return player;
+                return {
+                  ...player,
+                  x: previous.x + (player.x - previous.x) * blend,
+                  y: previous.y + (player.y - previous.y) * blend,
+                };
+              })
+            : snap.players;
           drawWorld(
-            snap.players,
+            renderPlayers,
             snap.projectiles,
             onlineUid,
             snap.zones ?? [],
