@@ -1863,7 +1863,7 @@ export function SnowballFightArena({
           const currentSnapshot = renderSnapshots.current;
           const blend = Math.max(0, Math.min(1, (performance.now() - renderSnapshots.receivedAt) / 50));
           const previousPlayersByUid = new Map(
-            (previousSnapshot?.matchId === snap.matchId ? previousSnapshot.players : []).map((p) => [p.uid, p])
+            (previousSnapshot?.matchId === snap.matchId ? previousSnapshot.players : []).map((p) => [p.uid, p] as const)
           );
           const renderPlayers = currentSnapshot?.matchId === snap.matchId
             ? currentSnapshot.players.map((player) => {
