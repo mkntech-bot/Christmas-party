@@ -391,16 +391,25 @@ export function attachAuthoritativeSocketServer(server: http.Server) {
               });
               return;
             }
-            if (room.status === 'waiting') {
-              const unready = connectedPlayers.filter((p) => p.uid !== room.hostId && !p.isReady);
-              if (unready.length > 0) {
-                send(socket, {
-                  type: 'error',
-                  code: 'PLAYERS_NOT_READY',
-                  message: `Waiting for ${unready.map((p) => p.displayName).join(', ')} to select hero and press Ready.`,
-                });
-                return;
-              }
+            if (room.status !== 'waiting' && room.status !== 'finished') {
+              send(socket, {
+                type: 'error',
+                code: 'ROOM_NOT_READY',
+                message: 'This room is not ready to start another match.',
+              });
+              return;
+            }
+            // A host may start the first match once every other connected player is ready.
+            // After a match, the same rule applies to rematches: all connected non-host
+            // players must explicitly opt in before a new engine can be created.
+            const unready = connectedPlayers.filter((p) => p.uid !== room.hostId && !p.isReady);
+            if (unready.length > 0) {
+              send(socket, {
+                type: 'error',
+                code: 'PLAYERS_NOT_READY',
+                message: `Waiting for ${unready.map((p) => p.displayName).join(', ')} to ready up.`,
+              });
+              return;
             }
             snowballEngines.get(room.roomId)?.stop();
             snowballEngines.delete(room.roomId);
