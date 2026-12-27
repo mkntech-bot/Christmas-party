@@ -110,7 +110,7 @@ export function attachAuthoritativeSocketServer(server: http.Server) {
   const consumeRateToken = (session: ClientSession): boolean => {
     const now = Date.now();
     const elapsed = (now - session.lastRefill) / 1000;
-    session.rateTokens = Math.min(20, session.rateTokens + elapsed * 10);
+    session.rateTokens = Math.min(60, session.rateTokens + elapsed * 30);
     session.lastRefill = now;
     if (session.rateTokens < 1) return false;
     session.rateTokens -= 1;
@@ -142,7 +142,7 @@ export function attachAuthoritativeSocketServer(server: http.Server) {
       characterId: 'lia',
       emailVerified: false,
       isAlive: true,
-      rateTokens: 20,
+      rateTokens: 60,
       lastRefill: Date.now(),
     };
     (socket as WebSocket & { __session?: ClientSession }).__session = session;
