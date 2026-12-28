@@ -151,13 +151,15 @@ export function VirtualJoystick({
 
       const normalizedMag = Math.min(1, dist / maxRadius);
       if (normalizedMag < deadzone) {
-        onChangeRef.current(0, 0, true);
+        if (variant !== 'aim-button') {
+          onChangeRef.current(0, 0, true);
+        }
       } else {
         const rescaled = (normalizedMag - deadzone) / (1 - deadzone);
         onChangeRef.current(Math.cos(angle) * rescaled, Math.sin(angle) * rescaled, true);
       }
     },
-    [applyVisualOffset, deadzone, maxRadius]
+    [applyVisualOffset, deadzone, maxRadius, variant]
   );
 
   const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -182,7 +184,10 @@ export function VirtualJoystick({
     if (pointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
     e.stopPropagation();
-    if (Math.hypot(e.clientX - downPosRef.current.x, e.clientY - downPosRef.current.y) > 8) {
+    if (
+      Math.hypot(e.clientX - downPosRef.current.x, e.clientY - downPosRef.current.y) >
+      (variant === 'aim-button' ? 6 : 8)
+    ) {
       movedRef.current = true;
     }
     updateFromPointer(e.clientX, e.clientY);

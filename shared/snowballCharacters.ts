@@ -90,6 +90,7 @@ export interface CharacterVisualSpec {
   hairColor: string;
   outlineColor: string;
   auraColor?: string;
+  presentation?: 'female' | 'male';
   outfitStyle:
     | 'wings'
     | 'princess'
@@ -147,13 +148,30 @@ export const SNOWBALL_SHOP_ITEMS: SnowballShopItemDef[] = [
   {
     id: 'shield',
     name: 'Frost Shield',
-    price: 350,
-    description: 'Protective energy barrier that blocks incoming snowballs for 3.5s.',
+    price: 150,
+    description: 'Consumable energy barrier that blocks incoming snowballs for 3.5s (1 shield per activation).',
     cooldownMs: 14000,
     durationMs: 3500,
     accentColor: '#38bdf8',
   },
 ];
+
+export interface SnowballShieldBundleDef {
+  id: 'shield-1' | 'shield-3' | 'shield-6';
+  count: number;
+  price: number;
+  label: string;
+  badge?: string;
+}
+
+export const SNOWBALL_SHIELD_BUNDLES: SnowballShieldBundleDef[] = [
+  { id: 'shield-1', count: 1, price: 150, label: '1 Shield' },
+  { id: 'shield-3', count: 3, price: 400, label: '3 Shields', badge: 'Save 50' },
+  { id: 'shield-6', count: 6, price: 750, label: '6 Shields', badge: 'Save 150' },
+];
+
+export const SNOWBALL_SHIELD_BUNDLE_BY_ID: Record<string, SnowballShieldBundleDef> =
+  Object.fromEntries(SNOWBALL_SHIELD_BUNDLES.map((b) => [b.id, b]));
 
 export const FREE_SNOWBALL_CHARACTER_IDS = ['lia', 'princess-frost', 'girly-bee'] as const;
 
@@ -201,6 +219,7 @@ export const SNOWBALL_CHARACTERS: SnowballCharacterDef[] = [
       hairColor: '#1e3a8a',
       outlineColor: '#0c4a6e',
       auraColor: '#7dd3fc',
+      presentation: 'female',
       outfitStyle: 'wings',
       hasWings: true,
     },
@@ -247,6 +266,7 @@ export const SNOWBALL_CHARACTERS: SnowballCharacterDef[] = [
       hairColor: '#e0f2fe',
       outlineColor: '#1e3a8a',
       auraColor: '#bae6fd',
+      presentation: 'female',
       outfitStyle: 'princess',
       hasCrown: true,
     },
@@ -292,6 +312,7 @@ export const SNOWBALL_CHARACTERS: SnowballCharacterDef[] = [
       hairColor: '#1f2937',
       outlineColor: '#422006',
       auraColor: '#fde047',
+      presentation: 'female',
       outfitStyle: 'bee',
       hasWings: true,
     },
@@ -338,6 +359,7 @@ export const SNOWBALL_CHARACTERS: SnowballCharacterDef[] = [
       skinTone: '#b07846',
       hairColor: '#111827',
       outlineColor: '#052e16',
+      presentation: 'male',
       outfitStyle: 'rocker',
       hatColor: '#15803d',
     },
@@ -383,6 +405,7 @@ export const SNOWBALL_CHARACTERS: SnowballCharacterDef[] = [
       hairColor: '#3b0764',
       outlineColor: '#831843',
       auraColor: '#f9a8d4',
+      presentation: 'female',
       outfitStyle: 'frost-girl',
     },
   },
@@ -427,6 +450,7 @@ export const SNOWBALL_CHARACTERS: SnowballCharacterDef[] = [
       skinTone: '#a5673f',
       hairColor: '#1f2937',
       outlineColor: '#134e4a',
+      presentation: 'female',
       outfitStyle: 'winter-scout',
       hatColor: '#0f766e',
     },
@@ -475,6 +499,7 @@ export const SNOWBALL_CHARACTERS: SnowballCharacterDef[] = [
       outlineColor: '#334e68',
       auraColor: '#bae6fd',
       hatColor: '#334e68',
+      presentation: 'female',
       outfitStyle: 'aketi-base',
       customImageUrl: '/assets/aistudio/IMG-20261226-WA0094_ddf8a8a7.jpg',
       customImageFit: 'aketi-sheet',
@@ -522,6 +547,7 @@ export const SNOWBALL_CHARACTERS: SnowballCharacterDef[] = [
       hairColor: '#1f1612',
       outlineColor: '#451a03',
       auraColor: '#c084fc',
+      presentation: 'female',
       outfitStyle: 'explorer',
       hatColor: '#6b4226',
       backpackColor: '#7c4d2b',
@@ -573,6 +599,7 @@ export const SNOWBALL_CHARACTERS: SnowballCharacterDef[] = [
       hairColor: '#78350f',
       outlineColor: '#451a03',
       auraColor: '#fde68a',
+      presentation: 'female',
       outfitStyle: 'ninja-ice',
     },
   },
@@ -620,6 +647,7 @@ export const SNOWBALL_CHARACTERS: SnowballCharacterDef[] = [
       hairColor: '#1f1612',
       outlineColor: '#422006',
       auraColor: '#fde047',
+      presentation: 'female',
       outfitStyle: 'royal-baby',
       hasCrown: true,
       customImageUrl: '/assets/aistudio/Winking_Winter_Queen_in_the_Snow_10088f58.png',
@@ -671,6 +699,7 @@ export const SNOWBALL_CHARACTERS: SnowballCharacterDef[] = [
       hairColor: '#09090b',
       outlineColor: '#09090b',
       auraColor: '#ef4444',
+      presentation: 'male',
       outfitStyle: 'devil',
       hasHorns: true,
       hasCape: true,
@@ -731,6 +760,7 @@ export const SNOWBALL_CHARACTERS: SnowballCharacterDef[] = [
       hairColor: '#111827',
       outlineColor: '#431407',
       auraColor: '#fb923c',
+      presentation: 'male',
       outfitStyle: 'blazing-hero',
       hasCape: true,
       hasFieryAura: true,

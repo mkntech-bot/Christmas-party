@@ -16,11 +16,17 @@ import {
 import { useAuth } from '../contexts/AuthContext.tsx';
 import { PlayerAvatarBadge } from './PlayerAvatarBadge.tsx';
 import { CharacterPreview } from './CharacterPreview.tsx';
+import { AbilityGroupSelector } from './AbilityGroupSelector.tsx';
 import {
   SNOWBALL_CHARACTERS,
   VALID_SNOWBALL_CHARACTER_IDS,
   getSnowballCharacter,
 } from '../../shared/snowballCharacters.ts';
+import {
+  SNOWBALL_ABILITY_GROUPS,
+  sanitizeAbilityGroup,
+  type SnowballAbilityGroup,
+} from '../../shared/snowball.ts';
 import { sfx } from '../games/sfx.ts';
 import type { GameDefinition, RoomSnapshot } from '../../shared/types.ts';
 
@@ -34,9 +40,11 @@ interface PrivateRoomLobbyProps {
   room: RoomSnapshot | null;
   lastError: string | null;
   selectedCharacterId?: string;
+  selectedAbilityGroup?: SnowballAbilityGroup;
   ownedCharacters?: string[];
   coins?: number;
   onSelectCharacter?: (characterId: string) => void;
+  onSelectAbilityGroup?: (group: SnowballAbilityGroup) => void;
   onBuyCharacter?: (characterId: string) => { ok: boolean; reason?: string };
   onClearError: () => void;
   onCreateRoom: (mode: string, maxPlayers: number, teamSize: number) => void;
@@ -45,6 +53,10 @@ interface PrivateRoomLobbyProps {
   onSetReady: (isReady: boolean) => void;
   onSetTeamSide: (teamSide: 'none' | 'a' | 'b') => void;
   onStartMatch: () => void;
+  /** When true, hides Create Room completely and displays only room code input, Join, and Back. */
+  joinOnly?: boolean;
+  /** Optional back handler shown on the focused Join Room view. */
+  onBack?: () => void;
 }
 
 export function PrivateRoomLobby({
@@ -57,9 +69,11 @@ export function PrivateRoomLobby({
   room,
   lastError,
   selectedCharacterId,
+  selectedAbilityGroup,
   ownedCharacters,
   coins,
   onSelectCharacter,
+  onSelectAbilityGroup,
   onBuyCharacter,
   onClearError,
   onCreateRoom,
@@ -68,9 +82,12 @@ export function PrivateRoomLobby({
   onSetReady,
   onSetTeamSide,
   onStartMatch,
+  joinOnly = false,
+  onBack,
 }: PrivateRoomLobbyProps) {
   const { user, openAuthModal } = useAuth();
   const [joinCode, setJoinCode] = useState(initialRoomCode.toUpperCase());
+  const [joinError, setJoinError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [lobbyNotice, setLobbyNotice] = useState<{ text: string; ok: boolean } | null>(null);
 
@@ -189,18 +206,32 @@ export function PrivateRoomLobby({
           <Users className="w-8 h-8 text-white drop-shadow" />
         </div>
         <h3 className="font-display text-3xl font-bold text-[#FFF8E8] game-crest-heading mb-6">
-          Multiplayer Lodge
+          {joinOnly ? 'Join Room' : 'Multiplayer Lodge'}
         </h3>
-        <button
-          type="button"
-          onClick={() => {
-            sfx.click();
-            openAuthModal('signin');
-          }}
-          className="game-btn-gold px-8 py-3.5 rounded-2xl border-2 border-[#FFF4C4] text-sm font-black uppercase tracking-[0.08em]"
-        >
-          Sign In
-        </button>
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+          {joinOnly && onBack && (
+            <button
+              type="button"
+              onClick={() => {
+                sfx.back();
+                onBack();
+              }}
+              className="game-btn-slate px-6 py-3.5 rounded-2xl text-sm font-black uppercase tracking-[0.08em] text-[#FFF8E8]"
+            >
+              Back
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              sfx.click();
+              openAuthModal('signin');
+            }}
+            className="game-btn-gold px-8 py-3.5 rounded-2xl border-2 border-[#FFF4C4] text-sm font-black uppercase tracking-[0.08em]"
+          >
+            Sign In
+          </button>
+        </div>
       </div>
     );
   }
@@ -255,6 +286,72 @@ export function PrivateRoomLobby({
       )}
 
       {!room ? (
+        joinOnly ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const clean = joinCode.trim().toUpperCase();
+              if (!/^[A-Z0-9]{6}$/.test(clean)) {
+                setJoinError('Enter a valid 6-character room code.');
+                sfx.error();
+                return;
+              }
+              setJoinError(null);
+              sfx.portal();
+              onJoinRoom(clean);
+            }}
+            className="max-w-md mx-auto game-slot-card rounded-[24px] p-6 sm:p-7 flex flex-col gap-5 border-[#F2CE7E]/45"
+          >
+            <div className="space-y-3">
+              <label
+                htmlFor="room-code-input"
+                className="block text-center text-[11px] font-black uppercase tracking-[0.18em] text-[#FFD859]"
+              >
+                Enter Room Code
+              </label>
+              <input
+                id="room-code-input"
+                type="text"
+                autoFocus
+                maxLength={6}
+                value={joinCode}
+                onChange={(e) => {
+                  setJoinError(null);
+                  setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+                }}
+                placeholder="ABC123"
+                className="game-input w-full px-4 py-4 rounded-2xl text-center text-3xl font-mono font-black tracking-[0.28em] text-[#FFD859] uppercase"
+              />
+              {joinError && (
+                <p className="text-xs font-bold text-center text-[#FF8C90]">
+                  {joinError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="submit"
+                disabled={!authenticated}
+                className="game-btn-blue w-full py-4 rounded-2xl text-sm font-black uppercase tracking-[0.08em] text-white party-stroke-text disabled:opacity-50"
+              >
+                Join
+              </button>
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sfx.back();
+                    onBack();
+                  }}
+                  className="game-btn-slate w-full py-3 rounded-2xl text-xs font-black uppercase tracking-[0.08em] text-[#FFF8E8]"
+                >
+                  Back
+                </button>
+              )}
+            </div>
+          </form>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {/* Host Panel */}
           <div className="game-slot-card rounded-[24px] p-6 flex flex-col justify-between gap-5 border-[#5CE4A7]/40">
@@ -317,10 +414,15 @@ export function PrivateRoomLobby({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (joinCode.trim().length === 6) {
-                sfx.portal();
-                onJoinRoom(joinCode.trim().toUpperCase());
+              const clean = joinCode.trim().toUpperCase();
+              if (!/^[A-Z0-9]{6}$/.test(clean)) {
+                setJoinError('Enter a valid 6-character room code.');
+                sfx.error();
+                return;
               }
+              setJoinError(null);
+              sfx.portal();
+              onJoinRoom(clean);
             }}
             className="game-slot-card rounded-[24px] p-6 flex flex-col justify-between gap-5 border-[#F2CE7E]/45"
           >
@@ -336,23 +438,30 @@ export function PrivateRoomLobby({
                 type="text"
                 maxLength={6}
                 value={joinCode}
-                onChange={(e) =>
-                  setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
-                }
+                onChange={(e) => {
+                  setJoinError(null);
+                  setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+                }}
                 placeholder="ABC123"
                 className="game-input w-full px-4 py-4 rounded-2xl text-center text-3xl font-mono font-black tracking-[0.28em] text-[#FFD859] uppercase"
               />
+              {joinError && (
+                <p className="text-xs font-bold text-[#FF8C90]">
+                  {joinError}
+                </p>
+              )}
             </div>
 
             <button
               type="submit"
-              disabled={!authenticated || joinCode.trim().length !== 6}
+              disabled={!authenticated}
               className="game-btn-blue w-full py-4 rounded-2xl text-sm font-black uppercase tracking-[0.08em] text-white party-stroke-text disabled:opacity-50"
             >
               JOIN ROOM
             </button>
           </form>
         </div>
+        )
       ) : (
         <div className="space-y-6">
           {/* Room Code Banner */}
@@ -428,6 +537,21 @@ export function PrivateRoomLobby({
                         <p className="text-[11px] font-black text-[#FFD859] truncate">
                           {getSnowballCharacter(p.characterId).name}
                         </p>
+                      )}
+                      {isSnowballGame && p.abilityGroup && (
+                        <span
+                          className="inline-block mt-0.5 px-2 py-0.5 rounded bg-[#091529]/90 border text-[9px] font-mono font-black uppercase tracking-wider"
+                          style={{
+                            borderColor:
+                              SNOWBALL_ABILITY_GROUPS.find((g) => g.id === sanitizeAbilityGroup(p.abilityGroup))
+                                ?.color ?? '#facc15',
+                            color:
+                              SNOWBALL_ABILITY_GROUPS.find((g) => g.id === sanitizeAbilityGroup(p.abilityGroup))
+                                ?.color ?? '#facc15',
+                          }}
+                        >
+                          Start: {sanitizeAbilityGroup(p.abilityGroup).toUpperCase()}
+                        </span>
                       )}
                       <p className="text-[10px] font-bold text-[#B8C7DD]">
                         {isTeamMode && p.teamSide !== 'none'
@@ -655,6 +779,17 @@ export function PrivateRoomLobby({
                   })}
                 </div>
               </div>
+
+              {onSelectAbilityGroup && (
+                <div className="pt-2 border-t border-white/10">
+                  <AbilityGroupSelector
+                    value={sanitizeAbilityGroup(myRoomPlayer?.abilityGroup ?? selectedAbilityGroup)}
+                    onChange={onSelectAbilityGroup}
+                    character={getSnowballCharacter(authoritativeCharId)}
+                    compact
+                  />
+                </div>
+              )}
             </div>
           )}
 

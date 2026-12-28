@@ -16,17 +16,26 @@ import {
 import { getGameBySlug } from '../../shared/games/registry.ts';
 import {
   SNOWBALL_CHARACTERS,
-  SNOWBALL_SHOP_ITEMS,
+  SNOWBALL_SHIELD_BUNDLES,
   getSnowballCharacter,
+  type SnowballShieldBundleDef,
 } from '../../shared/snowballCharacters.ts';
+import {
+  SNOWBALL_ABILITY_GROUP_STORAGE_KEY,
+  sanitizeAbilityGroup,
+  type SnowballAbilityGroup,
+} from '../../shared/snowball.ts';
 import { RUNNER_TOOLS, getRunnerTool } from '../../shared/runnerTools.ts';
 import { GameArtwork } from '../components/GameArtwork.tsx';
 import { CharacterPreview } from '../components/CharacterPreview.tsx';
+import { AbilityGroupSelector } from '../components/AbilityGroupSelector.tsx';
 import { AboutGameModal } from '../components/AboutGameModal.tsx';
 import { PrivateRoomLobby } from '../components/PrivateRoomLobby.tsx';
+import { RotateToLandscapePrompt } from '../components/mobile/RotateToLandscapePrompt.tsx';
 import { useAuth } from '../contexts/AuthContext.tsx';
 import { usePlayerProgress } from '../contexts/PlayerProgressContext.tsx';
 import { useGameSocket } from '../hooks/useGameSocket.ts';
+import { useLandscapeLock } from '../hooks/useLandscapeLock.ts';
 import { SnowballFightArena } from '../games/SnowballFightArena.tsx';
 import { AfricanChristmasRunner } from '../games/AfricanChristmasRunner.tsx';
 import { ChristmasPuzzleChallenge } from '../games/ChristmasPuzzleChallenge.tsx';
@@ -53,7 +62,29 @@ export function GameDetailPage({
   const game = getGameBySlug(slug);
   const { user, profile } = useAuth();
   const progress = usePlayerProgress();
-  const socket = useGameSocket(progress.selectedCharacterId, progress.snowballShieldOwned);
+  const [selectedAbilityGroup, setSelectedAbilityGroup] = useState<SnowballAbilityGroup>(() => {
+    try {
+      return sanitizeAbilityGroup(window.localStorage.getItem(SNOWBALL_ABILITY_GROUP_STORAGE_KEY));
+    } catch {
+      return 'all';
+    }
+  });
+  const socket = useGameSocket(
+    progress.selectedCharacterId,
+    progress.snowballShieldOwned,
+    progress.snowballShieldCount,
+    selectedAbilityGroup
+  );
+  const handleSelectAbilityGroup = (group: SnowballAbilityGroup) => {
+    const clean = sanitizeAbilityGroup(group);
+    setSelectedAbilityGroup(clean);
+    try {
+      window.localStorage.setItem(SNOWBALL_ABILITY_GROUP_STORAGE_KEY, clean);
+    } catch {
+      // Ignore storage quota errors
+    }
+    socket.setAbilityGroup(clean);
+  };
 
   const [playingSolo, setPlayingSolo] = useState(Boolean(autoPlay && !initialRoomCode));
   const [selectedModeId, setSelectedModeId] = useState(game?.modes[0]?.id ?? 'ffa');
@@ -86,6 +117,7 @@ export function GameDetailPage({
   const showLiveSnowball = Boolean(isSnowball && socket.snowballState);
   const showLivePartyCup = Boolean(isPartyCup && socket.partyCupState);
   const isInActiveGame = Boolean(game && (showLiveSnowball || showLivePartyCup || playingSolo));
+  const landscape = useLandscapeLock(Boolean(isSnowball));
 
   useEffect(() => {
     onActiveGameChange?.(isInActiveGame);
@@ -126,35 +158,50 @@ export function GameDetailPage({
     const myMatchCharId =
       socket.snowballState.players.find((p) => p.uid === user?.uid)?.characterId ??
       progress.selectedCharacterId;
+    const myMatchGroup = sanitizeAbilityGroup(
+      socket.room?.players.find((p) => p.uid === user?.uid)?.abilityGroup ?? selectedAbilityGroup
+    );
     return (
-      <SnowballFightArena
-        modeLabel={`Live Room ${socket.room?.roomCode ?? ''}`.trim()}
-        modeId={roomModeId}
-        localPlayerName={profile?.displayName || user?.displayName || 'You'}
-        selectedCharacterId={myMatchCharId}
-        shieldOwned={progress.snowballShieldOwned}
-        onMatchEnd={(coins) => progress.awardCoins(coins)}
-        onlineState={socket.snowballState}
-        onlineUid={user?.uid ?? null}
-        isHost={isHost}
-        onOnlineInput={socket.sendSnowballInput}
-        onOnlineAbility={socket.sendSnowballAbility}
-        onOnlineShield={socket.sendSnowballShield}
-        onPlayAgain={() => {
-          if (isHost) {
-            socket.startMatch();
-          } else {
-            socket.setReady(true);
-            socket.clearSnowballState();
-          }
-        }}
-        onBackToLobby={() => socket.clearSnowballState()}
-        onLeaveGame={() => {
-          socket.leaveRoom();
-          setShowRoomPanel(false);
-        }}
-        onExit={() => socket.clearSnowballState()}
-      />
+      <>
+        <SnowballFightArena
+          modeLabel={`Live Room ${socket.room?.roomCode ?? ''}`.trim()}
+          modeId={roomModeId}
+          localPlayerName={profile?.displayName || user?.displayName || 'You'}
+          selectedCharacterId={myMatchCharId}
+          initialAbilityGroup={myMatchGroup}
+          shieldOwned={progress.snowballShieldOwned}
+          shieldCount={progress.snowballShieldCount}
+          onShieldConsumed={(remaining) => {
+            void progress.consumeShield(remaining);
+          }}
+          onMatchEnd={(coins) => progress.awardCoins(coins)}
+          onlineState={socket.snowballState}
+          subscribeSnowballState={socket.subscribeSnowballState}
+          onlineUid={user?.uid ?? null}
+          isHost={isHost}
+          onOnlineInput={socket.sendSnowballInput}
+          onOnlineAbility={socket.sendSnowballAbility}
+          onOnlineShield={socket.sendSnowballShield}
+          onPlayAgain={() => {
+            if (isHost) {
+              socket.startMatch();
+            } else {
+              socket.setReady(true);
+              socket.clearSnowballState();
+            }
+          }}
+          onBackToLobby={() => socket.clearSnowballState()}
+          onLeaveGame={() => {
+            socket.leaveRoom();
+            setShowRoomPanel(false);
+          }}
+          onExit={() => socket.clearSnowballState()}
+        />
+        <RotateToLandscapePrompt
+          visible={landscape.isPortraitMobile}
+          onRetryLock={landscape.attemptLandscapeLock}
+        />
+      </>
     );
   }
 
@@ -185,15 +232,26 @@ export function GameDetailPage({
     return (
       <>
         {game.slug === 'snowball-fight-arena' && (
-          <SnowballFightArena
-            modeLabel={`${modeLabel}`}
-            modeId={snowballModeId}
-            localPlayerName={localName}
-            selectedCharacterId={progress.selectedCharacterId}
-            shieldOwned={progress.snowballShieldOwned}
-            onMatchEnd={(coins) => progress.awardCoins(coins)}
-            onExit={exit}
-          />
+          <>
+            <SnowballFightArena
+              modeLabel={`${modeLabel}`}
+              modeId={snowballModeId}
+              localPlayerName={localName}
+              selectedCharacterId={progress.selectedCharacterId}
+              initialAbilityGroup={selectedAbilityGroup}
+              shieldOwned={progress.snowballShieldOwned}
+              shieldCount={progress.snowballShieldCount}
+              onShieldConsumed={(remaining) => {
+                void progress.consumeShield(remaining);
+              }}
+              onMatchEnd={(coins) => progress.awardCoins(coins)}
+              onExit={exit}
+            />
+            <RotateToLandscapePrompt
+              visible={landscape.isPortraitMobile}
+              onRetryLock={landscape.attemptLandscapeLock}
+            />
+          </>
         )}
         {game.slug === 'african-christmas-runner' && (
           <AfricanChristmasRunner
@@ -217,7 +275,6 @@ export function GameDetailPage({
   const previewChar = getSnowballCharacter(previewCharId);
   const previewOwned = progress.ownedCharacters.includes(previewChar.id);
   const previewSelected = progress.selectedCharacterId === previewChar.id;
-  const shieldDef = SNOWBALL_SHOP_ITEMS[0];
   const equippedTool = getRunnerTool(progress.selectedRunnerToolId);
 
   const handleBuyOrSelectChar = (charId: string) => {
@@ -240,11 +297,14 @@ export function GameDetailPage({
     }
   };
 
-  const handleBuyShield = () => {
-    const res = progress.buyShield();
+  const handleBuyShieldBundle = (bundle: SnowballShieldBundleDef) => {
+    const res = progress.buyShieldBundle(bundle.id);
     if (res.ok) {
       sfx.bell();
-      setShopNotice({ text: 'Frost Shield unlocked for matches!', ok: true });
+      setShopNotice({
+        text: `Added +${bundle.count} Frost Shield${bundle.count > 1 ? 's' : ''}!`,
+        ok: true,
+      });
     } else {
       sfx.back();
       setShopNotice({ text: res.reason || 'Cannot purchase.', ok: false });
@@ -374,12 +434,7 @@ export function GameDetailPage({
               onClick={() => {
                 sfx.portal();
                 if (isSnowball) {
-                  try {
-                    const ori = window.screen?.orientation as { lock?: (o: string) => Promise<void> } | undefined;
-                    ori?.lock?.('landscape')?.catch(() => {});
-                  } catch {
-                    // Ignore browsers that block orientation lock
-                  }
+                  landscape.attemptLandscapeLock();
                 }
                 setPlayingSolo(true);
               }}
@@ -396,6 +451,19 @@ export function GameDetailPage({
         <div className="flex items-center justify-center gap-2 py-1.5 px-3 rounded-xl bg-[#091529]/85 border border-[#7dd3fc]/30 text-[10px] font-black uppercase tracking-wider text-[#bfe7ff] sm:hidden">
           <RotateCw className="w-3.5 h-3.5 text-[#7dd3fc]" />
           Snowball Fight plays in landscape on phones
+        </div>
+      )}
+
+      {progress.lastSyncError && (
+        <div className="px-4 py-2 rounded-xl text-xs font-bold bg-[#4e161a]/95 border-2 border-[#FF7B7F]/70 text-[#FFD5D6] flex items-center justify-between gap-2">
+          <span>{progress.lastSyncError}</span>
+          <button
+            type="button"
+            onClick={progress.clearSyncError}
+            className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-[#7f1d1d] text-white shrink-0"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -423,12 +491,14 @@ export function GameDetailPage({
           room={socket.room}
           lastError={socket.lastError}
           selectedCharacterId={progress.selectedCharacterId}
+          selectedAbilityGroup={selectedAbilityGroup}
           ownedCharacters={progress.ownedCharacters}
           coins={progress.coins}
           onSelectCharacter={(charId) => {
             progress.selectCharacter(charId);
             socket.setCharacter(charId);
           }}
+          onSelectAbilityGroup={handleSelectAbilityGroup}
           onBuyCharacter={progress.buyCharacter}
           onClearError={socket.clearError}
           onCreateRoom={(mode, maxPlayers, teamSize) =>
@@ -526,33 +596,69 @@ export function GameDetailPage({
               )}
             </button>
 
-            {/* Purchasable Frost Shield Item */}
-            <div className="game-slot-card rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 border border-[#38bdf8]/40">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[#0c4a6e] border border-[#38bdf8] flex items-center justify-center shrink-0">
-                  <Shield className="w-5 h-5 text-[#7dd3fc]" />
+            {/* Starting Ability Group Selector */}
+            <div className="game-slot-card rounded-xl px-3 py-2.5 border border-[#facc15]/30">
+              <AbilityGroupSelector
+                value={selectedAbilityGroup}
+                onChange={handleSelectAbilityGroup}
+                character={getSnowballCharacter(progress.selectedCharacterId)}
+                compact
+              />
+            </div>
+
+            {/* Consumable Frost Shield Bundles */}
+            <div className="game-slot-card rounded-xl px-3 py-2.5 space-y-2 border border-[#38bdf8]/40">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-[#0c4a6e] border border-[#38bdf8] flex items-center justify-center shrink-0">
+                    <Shield className="w-4 h-4 text-[#7dd3fc]" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-black text-[#FFF8E8] truncate">Frost Shields</p>
+                    <p className="text-[10px] text-[#A9BCD9] truncate">
+                      Consumable · 1 used per activation
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-black text-[#FFF8E8] truncate">{shieldDef.name}</p>
-                  <p className="text-[10px] text-[#A9BCD9] truncate">
-                    3.5s block · 14s cooldown
-                  </p>
-                </div>
-              </div>
-              {progress.snowballShieldOwned ? (
-                <span className="px-2.5 py-1 rounded-lg bg-[#0f3d2a] border border-[#5CE4A7]/60 text-[10px] font-black uppercase text-[#A7F3D0] shrink-0">
-                  Owned
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleBuyShield}
-                  className="game-btn-gold px-3 py-1.5 rounded-xl text-[10px] font-black uppercase border border-[#FFF4C4] inline-flex items-center gap-1 shrink-0"
+                <span
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-black shrink-0 border ${
+                    progress.snowballShieldCount > 0
+                      ? 'bg-[#0f3d2a] border-[#5CE4A7]/60 text-[#A7F3D0]'
+                      : 'bg-[#1e293b] border-white/15 text-[#94a3b8]'
+                  }`}
                 >
-                  <Coins className="w-3 h-3" />
-                  {shieldDef.price}
-                </button>
-              )}
+                  x{progress.snowballShieldCount}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {SNOWBALL_SHIELD_BUNDLES.map((bundle) => {
+                  const canAfford = progress.coins >= bundle.price;
+                  return (
+                    <button
+                      key={bundle.id}
+                      type="button"
+                      onClick={() => handleBuyShieldBundle(bundle)}
+                      disabled={!canAfford}
+                      className={`px-2 py-1.5 rounded-xl text-[10px] font-black uppercase border flex flex-col items-center gap-0.5 transition-opacity ${
+                        canAfford
+                          ? 'game-btn-gold border-[#FFF4C4]'
+                          : 'bg-[#0f172a] border-white/15 text-[#64748b] opacity-70 cursor-not-allowed'
+                      }`}
+                    >
+                      <span>+{bundle.count}</span>
+                      <span className="inline-flex items-center gap-0.5 font-mono text-[9px]">
+                        <Coins className="w-2.5 h-2.5" />
+                        {bundle.price}
+                      </span>
+                      {bundle.badge && (
+                        <span className="text-[7.5px] font-black tracking-tight text-[#065f46]">
+                          {bundle.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -689,6 +795,10 @@ export function GameDetailPage({
       )}
 
       <AboutGameModal game={game} open={aboutOpen} onClose={() => setAboutOpen(false)} />
+      <RotateToLandscapePrompt
+        visible={landscape.isPortraitMobile}
+        onRetryLock={landscape.attemptLandscapeLock}
+      />
     </div>
   );
 }

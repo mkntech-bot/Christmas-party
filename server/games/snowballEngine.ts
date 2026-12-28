@@ -3,8 +3,12 @@ import type { RoomSnapshot } from '../../shared/types.ts';
 import {
   ARENA_HEIGHT,
   ARENA_WIDTH,
+  BLADE_WINGS_DAMAGE,
+  BLADE_WINGS_RADIUS,
+  BLADE_WINGS_TICK_MS,
   SNOW_DRIFTS,
   SNOW_OBSTACLES,
+  SNOWBALL_RELOAD_DURATION_MS,
   type SnowballCloneState,
   type SnowballEventPopup,
   type SnowballLightningBoltState,
@@ -12,6 +16,7 @@ import {
   type SnowballPlayerEffects,
   type SnowballPlayerState,
   type SnowballProjectile,
+  type SnowballTickSnapshot,
   type SnowballZoneState,
 } from '../../shared/snowball.ts';
 import {
@@ -27,11 +32,13 @@ interface PlayerRuntime {
   moveY: number;
   aimAngle: number;
   throwCooldown: number;
+  reloadRemainingMs: number;
   abilityCooldownsMs: number[];
   shieldCooldownMs: number;
   shieldActiveMs: number;
   wardActiveMs: number;
   wingsActiveMs: number;
+  wingsTickMs: number;
   dashActiveMs: number;
   dashDir: { x: number; y: number };
   crushActiveMs: number;
@@ -115,22 +122,32 @@ export class SnowballArenaEngine {
   private mode: string;
   private onTick: (snapshot: SnowballMatchSnapshot) => void;
   private onFinished: (snapshot: SnowballMatchSnapshot) => void;
+  private onCompactTick?: (tick: SnowballTickSnapshot) => void;
 
   constructor(
     room: RoomSnapshot,
     onTick: (snapshot: SnowballMatchSnapshot) => void,
     onFinished: (snapshot: SnowballMatchSnapshot) => void,
-    shieldOwnedByUid?: Map<string, boolean>
+    shieldConfigByUid?: Map<string, boolean | number>,
+    onCompactTick?: (tick: SnowballTickSnapshot) => void
   ) {
     this.matchId = crypto.randomUUID();
     this.mode = room.mode;
     this.onTick = onTick;
     this.onFinished = onFinished;
+    this.onCompactTick = onCompactTick;
 
     room.players.forEach((p, idx) => {
       const hero = getSnowballCharacter(p.characterId);
       const spawn = this.getSpawn(p.teamSide, idx);
       const aimAngle = spawn.x < ARENA_WIDTH / 2 ? 0 : Math.PI;
+      const rawShield = shieldConfigByUid?.get(p.uid);
+      const initialShieldCount =
+        typeof rawShield === 'number'
+          ? Math.max(0, Math.min(999, Math.floor(rawShield)))
+          : rawShield
+            ? 1
+            : 0;
       const runtime: PlayerRuntime = {
         state: {
           uid: p.uid,
@@ -138,7 +155,8 @@ export class SnowballArenaEngine {
           characterId: hero.id,
           teamSide: p.teamSide,
           connected: p.connected,
-          shieldOwned: Boolean(shieldOwnedByUid?.get(p.uid)),
+          shieldOwned: initialShieldCount > 0,
+          shieldCount: initialShieldCount,
           x: spawn.x,
           y: spawn.y,
           vx: 0,
@@ -152,6 +170,8 @@ export class SnowballArenaEngine {
           eliminations: 0,
           alive: true,
           reloading: false,
+          reloadRemainingMs: 0,
+          reloadDurationMs: SNOWBALL_RELOAD_DURATION_MS,
           respawnTimer: 0,
         },
         hero,
@@ -159,12 +179,14 @@ export class SnowballArenaEngine {
         moveY: 0,
         aimAngle,
         throwCooldown: 0,
+        reloadRemainingMs: 0,
         // Match offline behavior: chargeBased abilities start on full cooldown and auto-charge
         abilityCooldownsMs: hero.abilities.map((a) => (a.chargeBased ? a.cooldownMs : 0)),
         shieldCooldownMs: 0,
         shieldActiveMs: 0,
         wardActiveMs: 0,
         wingsActiveMs: 0,
+        wingsTickMs: 0,
         dashActiveMs: 0,
         dashDir: { x: 1, y: 0 },
         crushActiveMs: 0,
@@ -237,18 +259,19 @@ export class SnowballArenaEngine {
     text: string,
     color: string,
     sfx?: SnowballEventPopup['sfx'],
-    extra?: { flash?: boolean; shake?: number }
+    extra?: { flash?: boolean; shake?: number; shieldConsumed?: { uid: string; remaining: number } }
   ) {
     this.events.push({
       event: {
         id: this.nextId++,
-        x,
-        y,
+        x: Math.round(x * 10) / 10,
+        y: Math.round(y * 10) / 10,
         text,
         color,
-        sfx,
-        flash: extra?.flash,
-        shake: extra?.shake,
+        ...(sfx ? { sfx } : {}),
+        ...(extra?.flash ? { flash: extra.flash } : {}),
+        ...(typeof extra?.shake === 'number' ? { shake: extra.shake } : {}),
+        ...(extra?.shieldConsumed ? { shieldConsumed: extra.shieldConsumed } : {}),
       },
       expiresAt: Date.now() + EVENT_TTL_MS,
     });
@@ -311,7 +334,11 @@ export class SnowballArenaEngine {
     rt.healingSnowMs = 0;
     rt.wardActiveMs = 0;
     rt.wingsActiveMs = 0;
+    rt.wingsTickMs = 0;
     rt.shieldActiveMs = 0;
+    rt.reloadRemainingMs = 0;
+    rt.state.reloading = false;
+    rt.state.reloadRemainingMs = 0;
     rt.barrageQueue = [];
   }
 
@@ -351,17 +378,21 @@ export class SnowballArenaEngine {
     const len = Math.hypot(mx, my);
     rt.moveX = len > 1 ? mx / len : mx;
     rt.moveY = len > 1 ? my / len : my;
-    rt.aimAngle = Number.isFinite(payload.aimAngle) ? payload.aimAngle : rt.aimAngle;
+    if (Number.isFinite(payload.aimAngle)) {
+      rt.aimAngle = Math.atan2(Math.sin(payload.aimAngle), Math.cos(payload.aimAngle));
+    }
     rt.state.aimAngle = rt.aimAngle;
 
     if (!rt.state.alive || rt.frozenMs > 0 || rt.stunnedMs > 0) return;
 
-    if (payload.reload) {
-      rt.state.ammo = rt.state.maxAmmo;
-      rt.state.reloading = false;
+    if (payload.reload && !rt.state.reloading && rt.state.ammo < rt.state.maxAmmo) {
+      // Timed reload prevents instant-refill spam and duplicate reload triggers
+      rt.state.reloading = true;
+      rt.reloadRemainingMs = SNOWBALL_RELOAD_DURATION_MS;
+      rt.state.reloadRemainingMs = SNOWBALL_RELOAD_DURATION_MS;
     }
 
-    if (payload.throwBall && rt.throwCooldown <= 0 && rt.state.ammo > 0) {
+    if (payload.throwBall && !rt.state.reloading && rt.throwCooldown <= 0 && rt.state.ammo > 0) {
       rt.throwCooldown = 0.25;
       rt.state.ammo -= 1;
       this.projectiles.push({
@@ -377,19 +408,32 @@ export class SnowballArenaEngine {
         kind: 'normal',
       });
       this.emitEvent(rt.state.x, rt.state.y, '', '#ffffff', 'throw');
+      // Auto-start reload immediately when the last snowball is thrown
+      if (rt.state.ammo <= 0) {
+        rt.state.ammo = 0;
+        rt.state.reloading = true;
+        rt.reloadRemainingMs = SNOWBALL_RELOAD_DURATION_MS;
+        rt.state.reloadRemainingMs = SNOWBALL_RELOAD_DURATION_MS;
+      }
     }
   }
 
   public applyShield(uid: string): boolean {
     const rt = this.runtimes.get(uid);
     if (!rt || this.phase !== 'active' || !rt.state.connected || !rt.state.alive) return false;
-    if (!rt.state.shieldOwned) return false;
+    const count = rt.state.shieldCount ?? (rt.state.shieldOwned ? 1 : 0);
+    if (count <= 0) return false;
     if (rt.frozenMs > 0 || rt.stunnedMs > 0) return false;
-    if (rt.shieldCooldownMs > 0) return false;
+    if (rt.shieldCooldownMs > 0 || rt.shieldActiveMs > 0) return false;
 
+    const remaining = Math.max(0, count - 1);
+    rt.state.shieldCount = remaining;
+    rt.state.shieldOwned = remaining > 0;
     rt.shieldActiveMs = SHIELD_DEF.durationMs;
     rt.shieldCooldownMs = SHIELD_DEF.cooldownMs;
-    this.emitEvent(rt.state.x, rt.state.y - 44, 'SHIELD!', '#7dd3fc', 'bell');
+    this.emitEvent(rt.state.x, rt.state.y - 44, 'SHIELD!', '#7dd3fc', 'bell', {
+      shieldConsumed: { uid, remaining },
+    });
     return true;
   }
 
@@ -415,7 +459,8 @@ export class SnowballArenaEngine {
     switch (ab.id) {
       case 'frost-wings':
         rt.wingsActiveMs = ab.durationMs ?? 3200;
-        this.emitEvent(me.x, me.y - 44, 'WINGS!', '#7dd3fc', 'portal');
+        rt.wingsTickMs = 0; // Strike immediately on activation, then every BLADE_WINGS_TICK_MS
+        this.emitEvent(me.x, me.y - 44, 'BLADE WINGS!', '#7dd3fc', 'blade');
         break;
       case 'crystal-burst':
       case 'blizzard':
@@ -681,10 +726,8 @@ export class SnowballArenaEngine {
         break;
       }
       case 'shooting-blast': {
-        const nearest = this.findNearestAliveEnemy(rt);
-        const blastAngle = nearest
-          ? Math.atan2(nearest.state.y - me.y, nearest.state.x - me.x)
-          : aim;
+        // Travel strictly forward in the player's actual aim direction (no auto-aiming!)
+        const blastAngle = aim;
         this.projectiles.push({
           id: this.nextId++,
           ownerUid: me.uid,
@@ -737,9 +780,14 @@ export class SnowballArenaEngine {
         rt.abilityCooldownsMs[i] = Math.max(0, rt.abilityCooldownsMs[i] - dtMs);
       }
       rt.shieldCooldownMs = Math.max(0, rt.shieldCooldownMs - dtMs);
+      const prevShieldActiveMs = rt.shieldActiveMs;
       rt.shieldActiveMs = Math.max(0, rt.shieldActiveMs - dtMs);
+      if (prevShieldActiveMs > 0 && rt.shieldActiveMs === 0) {
+        this.emitEvent(p.x, p.y - 38, 'SHIELD END', '#93c5fd', 'shield_break');
+      }
       rt.wardActiveMs = Math.max(0, rt.wardActiveMs - dtMs);
       rt.wingsActiveMs = Math.max(0, rt.wingsActiveMs - dtMs);
+      rt.wingsTickMs = Math.max(0, rt.wingsTickMs - dtMs);
       rt.dashActiveMs = Math.max(0, rt.dashActiveMs - dtMs);
       rt.crushActiveMs = Math.max(0, rt.crushActiveMs - dtMs);
       rt.slideActiveMs = Math.max(0, rt.slideActiveMs - dtMs);
@@ -751,6 +799,18 @@ export class SnowballArenaEngine {
       rt.stunnedMs = Math.max(0, rt.stunnedMs - dtMs);
       rt.cursedMs = Math.max(0, rt.cursedMs - dtMs);
       rt.slowedMs = Math.max(0, rt.slowedMs - dtMs);
+
+      // Authoritative auto-reload timer
+      if (p.alive && p.reloading) {
+        rt.reloadRemainingMs = Math.max(0, rt.reloadRemainingMs - dtMs);
+        p.reloadRemainingMs = Math.round(rt.reloadRemainingMs);
+        if (rt.reloadRemainingMs <= 0) {
+          p.ammo = p.maxAmmo;
+          p.reloading = false;
+          p.reloadRemainingMs = 0;
+          this.emitEvent(p.x, p.y - 42, 'RELOADED', '#fde047', 'reload');
+        }
+      }
 
       // Healing Snow regen
       if (rt.healingSnowMs > 0) {
@@ -890,10 +950,35 @@ export class SnowballArenaEngine {
         }
       }
 
-      // Refill ammo on ice ponds
+      // Lia's orbiting Blade Wings authoritative melee ring (matches client BLADE_WINGS_RADIUS = 72)
+      if (rt.wingsActiveMs > 0 && rt.wingsTickMs <= 0) {
+        let hitAny = false;
+        for (const foe of this.runtimes.values()) {
+          if (!foe.state.alive || !this.isEnemy(rt, foe)) continue;
+          const dist = Math.hypot(foe.state.x - p.x, foe.state.y - p.y);
+          if (dist <= BLADE_WINGS_RADIUS + PLAYER_RADIUS * 0.5) {
+            hitAny = true;
+            const ang = Math.atan2(foe.state.y - p.y, foe.state.x - p.x);
+            if (this.damageTarget(rt, foe, BLADE_WINGS_DAMAGE, { scoreOnHit: 8 })) {
+              const pushed = clampArenaPos(foe.state.x + Math.cos(ang) * 28, foe.state.y + Math.sin(ang) * 28);
+              foe.state.x = pushed.x;
+              foe.state.y = pushed.y;
+              this.emitEvent(foe.state.x, foe.state.y - 34, `SLICE -${BLADE_WINGS_DAMAGE}`, '#bae6fd', 'blade', { shake: 4 });
+            }
+          }
+        }
+        rt.wingsTickMs = hitAny ? BLADE_WINGS_TICK_MS : 120;
+      }
+
+      // Refill ammo on ice ponds (also cancels any pending reload timer cleanly)
       for (const drift of SNOW_DRIFTS) {
         if (Math.hypot(p.x - drift.x, p.y - drift.y) <= drift.r + PLAYER_RADIUS) {
-          p.ammo = p.maxAmmo;
+          if (p.ammo < p.maxAmmo || p.reloading) {
+            p.ammo = p.maxAmmo;
+            p.reloading = false;
+            rt.reloadRemainingMs = 0;
+            p.reloadRemainingMs = 0;
+          }
         }
       }
     }
@@ -1089,7 +1174,11 @@ export class SnowballArenaEngine {
       return;
     }
 
-    this.onTick(this.getSnapshot());
+    if (this.onCompactTick) {
+      this.onCompactTick(this.getCompactTick());
+    } else {
+      this.onTick(this.getSnapshot());
+    }
   }
 
   private finishMatch(
@@ -1130,6 +1219,78 @@ export class SnowballArenaEngine {
     };
   }
 
+  private round1(n: number): number {
+    return Math.round(n * 10) / 10;
+  }
+
+  private round2(n: number): number {
+    return Math.round(n * 100) / 100;
+  }
+
+  private serializePlayer(rt: PlayerRuntime): SnowballPlayerState {
+    return {
+      ...rt.state,
+      x: this.round1(rt.state.x),
+      y: this.round1(rt.state.y),
+      vx: Math.round(rt.state.vx),
+      vy: Math.round(rt.state.vy),
+      aimAngle: this.round2(rt.state.aimAngle),
+      hp: this.round1(rt.state.hp),
+      reloadRemainingMs: Math.round(rt.reloadRemainingMs),
+      reloadDurationMs: SNOWBALL_RELOAD_DURATION_MS,
+      respawnTimer: this.round1(rt.state.respawnTimer),
+      abilityCooldownsMs: rt.abilityCooldownsMs.map((ms) => Math.round(ms)),
+      shieldCooldownMs: Math.round(rt.shieldCooldownMs),
+      effects: this.buildEffects(rt),
+    };
+  }
+
+  public getCompactTick(): SnowballTickSnapshot {
+    const now = Date.now();
+    const activeEvents = this.events.filter((e) => e.expiresAt > now).map((e) => ({ ...e.event }));
+    const tick: SnowballTickSnapshot = {
+      matchId: this.matchId,
+      remainingMs: Math.round(this.remainingMs),
+      phase: this.phase,
+      players: [...this.runtimes.values()].map((rt) => this.serializePlayer(rt)),
+      projectiles: this.projectiles.map((b) => ({
+        ...b,
+        x: this.round1(b.x),
+        y: this.round1(b.y),
+        vx: Math.round(b.vx),
+        vy: Math.round(b.vy),
+        ttl: this.round2(b.ttl),
+      })),
+    };
+    if (this.zones.length > 0) {
+      tick.zones = this.zones.map((z) => ({
+        ...z,
+        x: this.round1(z.x),
+        y: this.round1(z.y),
+        life: this.round2(z.life),
+      }));
+    }
+    if (this.lightningBolts.length > 0) {
+      tick.lightningBolts = this.lightningBolts.map((lb) => ({
+        ...lb,
+        life: this.round2(lb.life),
+        segments: lb.segments.map((s) => ({ x: Math.round(s.x), y: Math.round(s.y) })),
+      }));
+    }
+    if (this.clones.length > 0) {
+      tick.clones = this.clones.map((c) => ({
+        ...c,
+        x: this.round1(c.x),
+        y: this.round1(c.y),
+        life: this.round1(c.life),
+      }));
+    }
+    if (activeEvents.length > 0) {
+      tick.events = activeEvents;
+    }
+    return tick;
+  }
+
   public getSnapshot(): SnowballMatchSnapshot {
     const now = Date.now();
     return {
@@ -1141,13 +1302,15 @@ export class SnowballArenaEngine {
       durationMs: MATCH_DURATION_MS,
       remainingMs: Math.round(this.remainingMs),
       phase: this.phase,
-      players: [...this.runtimes.values()].map((rt) => ({
-        ...rt.state,
-        abilityCooldownsMs: rt.abilityCooldownsMs.map((ms) => Math.round(ms)),
-        shieldCooldownMs: Math.round(rt.shieldCooldownMs),
-        effects: this.buildEffects(rt),
+      players: [...this.runtimes.values()].map((rt) => this.serializePlayer(rt)),
+      projectiles: this.projectiles.map((b) => ({
+        ...b,
+        x: this.round1(b.x),
+        y: this.round1(b.y),
+        vx: Math.round(b.vx),
+        vy: Math.round(b.vy),
+        ttl: this.round2(b.ttl),
       })),
-      projectiles: this.projectiles.map((b) => ({ ...b })),
       zones: this.zones.map((z) => ({ ...z })),
       lightningBolts: this.lightningBolts.map((lb) => ({
         ...lb,

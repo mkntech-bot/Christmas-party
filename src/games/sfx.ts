@@ -1,12 +1,38 @@
 /**
  * Synthesized Web Audio API sound effects + optional gentle holiday chime loop.
- * Zero external audio files required.
+ * Defaults to sound ON for new users while respecting explicit saved mute preferences.
+ * Includes clean first-gesture AudioContext unlocking and per-effect overlap throttling.
  */
+const SFX_MUTED_KEY = 'cp_sfx_muted';
+const MUSIC_ENABLED_KEY = 'cp_music_enabled';
+
+function readStoredBool(key: string, fallback: boolean): boolean {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const val = window.localStorage.getItem(key);
+    if (val === null) return fallback;
+    return val === 'true';
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStoredBool(key: string, value: boolean) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, String(value));
+  } catch {
+    // Ignore storage errors in restricted iframes
+  }
+}
+
 let audioCtx: AudioContext | null = null;
-let muted = false;
+let muted = readStoredBool(SFX_MUTED_KEY, false);
 let musicTimer: ReturnType<typeof setInterval> | null = null;
-let musicEnabled = false;
+let musicEnabled = readStoredBool(MUSIC_ENABLED_KEY, false);
 let noteIdx = 0;
+let unlockBound = false;
+const lastPlayedAt = new Map<string, number>();
 
 // Gentle festive music-box melody (Jingle Bells / winter carol motif)
 const CHIME_NOTES = [
@@ -20,22 +46,60 @@ const CHIME_NOTES = [
   587, 0, 784, 0,
 ];
 
-function getCtx(): AudioContext | null {
-  if (muted || typeof window === 'undefined') return null;
+function ensureAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
   if (!audioCtx) {
     const AudioCtor =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (AudioCtor) audioCtx = new AudioCtor();
-  }
-  if (audioCtx?.state === 'suspended') {
-    void audioCtx.resume();
+    if (AudioCtor) {
+      audioCtx = new AudioCtor();
+    }
   }
   return audioCtx;
 }
 
-export function setSfxMuted(next: boolean) {
+export function unlockAudioOnGesture() {
+  if (unlockBound || typeof window === 'undefined') return;
+  unlockBound = true;
+  const unlock = () => {
+    const ctx = ensureAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    if (musicEnabled && !muted && !musicTimer) {
+      startMusicLoop();
+    }
+  };
+  window.addEventListener('pointerdown', unlock, { passive: true });
+  window.addEventListener('touchstart', unlock, { passive: true });
+  window.addEventListener('keydown', unlock, { passive: true });
+}
+
+if (typeof window !== 'undefined') {
+  unlockAudioOnGesture();
+}
+
+function getCtx(): AudioContext | null {
+  if (muted || typeof window === 'undefined') return null;
+  const ctx = ensureAudioContext();
+  if (ctx?.state === 'suspended') {
+    void ctx.resume().catch(() => {});
+  }
+  return ctx;
+}
+
+function canPlay(key: string, minIntervalMs: number): boolean {
+  const now = performance.now();
+  const prev = lastPlayedAt.get(key) ?? 0;
+  if (now - prev < minIntervalMs) return false;
+  lastPlayedAt.set(key, now);
+  return true;
+}
+
+export function setSfxMuted(next: boolean, persist = true) {
   muted = next;
+  if (persist) writeStoredBool(SFX_MUTED_KEY, next);
   if (muted && musicTimer) {
     clearInterval(musicTimer);
     musicTimer = null;
@@ -48,9 +112,14 @@ export function isSfxMuted(): boolean {
   return muted;
 }
 
+export function isMusicEnabled(): boolean {
+  return musicEnabled;
+}
+
 function startMusicLoop() {
   if (musicTimer || muted || !musicEnabled) return;
   musicTimer = setInterval(() => {
+    if (audioCtx?.state === 'suspended') return;
     const freq = CHIME_NOTES[noteIdx % CHIME_NOTES.length];
     noteIdx += 1;
     if (freq > 0) {
@@ -60,8 +129,9 @@ function startMusicLoop() {
   }, 340);
 }
 
-export function setMusicEnabled(next: boolean) {
+export function setMusicEnabled(next: boolean, persist = true) {
   musicEnabled = next;
+  if (persist) writeStoredBool(MUSIC_ENABLED_KEY, next);
   if (musicEnabled && !muted) {
     startMusicLoop();
   } else if (musicTimer) {
@@ -78,7 +148,7 @@ export function playTone(
   endFreq?: number
 ) {
   const ctx = getCtx();
-  if (!ctx) return;
+  if (!ctx || ctx.state !== 'running') return;
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = type;
@@ -94,47 +164,81 @@ export function playTone(
 }
 
 export const sfx = {
-  throwBall: () => playTone(460, 0.09, 'triangle', 0.07, 210),
-  hit: () => playTone(180, 0.12, 'square', 0.06, 75),
+  throwBall: () => {
+    if (canPlay('throw', 85)) playTone(460, 0.09, 'triangle', 0.07, 210);
+  },
+  hit: () => {
+    if (canPlay('hit', 90)) playTone(180, 0.12, 'square', 0.06, 75);
+  },
   ko: () => {
+    if (!canPlay('ko', 140)) return;
     playTone(280, 0.12, 'sawtooth', 0.06, 120);
     setTimeout(() => playTone(520, 0.16, 'triangle', 0.07, 660), 80);
   },
   coin: () => {
+    if (!canPlay('coin', 90)) return;
     playTone(760, 0.08, 'sine', 0.07, 1020);
     setTimeout(() => playTone(1046, 0.14, 'sine', 0.06), 60);
   },
   bell: () => {
+    if (!canPlay('bell', 180)) return;
     playTone(880, 0.25, 'sine', 0.09);
     playTone(1320, 0.35, 'triangle', 0.05);
   },
   win: () => {
+    if (!canPlay('win', 400)) return;
     [523, 659, 784, 1046].forEach((f, i) =>
       setTimeout(() => playTone(f, 0.22, 'triangle', 0.08), i * 100)
     );
   },
-  error: () => playTone(190, 0.18, 'sawtooth', 0.06, 130),
-  jump: () => playTone(260, 0.12, 'sine', 0.06, 540),
-  flip: () => playTone(420, 0.06, 'triangle', 0.04, 520),
-  hover: () => playTone(740, 0.04, 'sine', 0.018, 860),
+  error: () => {
+    if (canPlay('error', 150)) playTone(190, 0.18, 'sawtooth', 0.06, 130);
+  },
+  jump: () => {
+    if (canPlay('jump', 100)) playTone(260, 0.12, 'sine', 0.06, 540);
+  },
+  flip: () => {
+    if (canPlay('flip', 80)) playTone(420, 0.06, 'triangle', 0.04, 520);
+  },
+  hover: () => {
+    if (canPlay('hover', 70)) playTone(740, 0.04, 'sine', 0.018, 860);
+  },
   click: () => {
-    playTone(540, 0.07, 'triangle', 0.05, 720);
+    if (canPlay('click', 65)) playTone(540, 0.07, 'triangle', 0.05, 720);
   },
   portal: () => {
+    if (!canPlay('portal', 140)) return;
     playTone(440, 0.12, 'sine', 0.05, 660);
     setTimeout(() => playTone(880, 0.18, 'triangle', 0.045), 60);
   },
   lightning: () => {
+    if (!canPlay('lightning', 220)) return;
     playTone(1240, 0.08, 'sawtooth', 0.09, 180);
     setTimeout(() => playTone(760, 0.14, 'square', 0.07, 90), 50);
     setTimeout(() => playTone(160, 0.24, 'sawtooth', 0.08, 52), 95);
   },
   blast: () => {
+    if (!canPlay('blast', 160)) return;
     playTone(340, 0.14, 'sawtooth', 0.09, 68);
     setTimeout(() => playTone(620, 0.12, 'triangle', 0.06, 140), 30);
   },
   dash: () => {
-    playTone(320, 0.12, 'triangle', 0.07, 780);
+    if (canPlay('dash', 120)) playTone(320, 0.12, 'triangle', 0.07, 780);
   },
-  back: () => playTone(360, 0.08, 'triangle', 0.04, 240),
+  reload: () => {
+    if (!canPlay('reload', 180)) return;
+    playTone(520, 0.07, 'sine', 0.05, 780);
+    setTimeout(() => playTone(880, 0.1, 'triangle', 0.05), 70);
+  },
+  blade: () => {
+    if (canPlay('blade', 120)) playTone(980, 0.07, 'triangle', 0.05, 640);
+  },
+  shieldBreak: () => {
+    if (!canPlay('shieldBreak', 180)) return;
+    playTone(900, 0.1, 'square', 0.06, 300);
+    setTimeout(() => playTone(320, 0.16, 'sawtooth', 0.06, 110), 50);
+  },
+  back: () => {
+    if (canPlay('back', 80)) playTone(360, 0.08, 'triangle', 0.04, 240);
+  },
 };

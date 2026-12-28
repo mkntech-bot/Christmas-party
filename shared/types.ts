@@ -1,3 +1,5 @@
+import type { SnowballAbilityGroup } from './snowball.ts';
+
 export type GameSlug =
   | 'snowball-fight-arena'
   | 'hidden-present-hunt'
@@ -56,6 +58,7 @@ export interface RoomPlayerState {
   displayName: string;
   avatarKey: string;
   characterId?: string;
+  abilityGroup?: SnowballAbilityGroup;
   teamSide: 'none' | 'a' | 'b';
   isReady: boolean;
   connected: boolean;
@@ -80,14 +83,15 @@ export interface RoomSnapshot {
 }
 
 export type ClientWsEvent =
-  | { type: 'auth:verify'; idToken: string; displayName: string; avatarKey?: string; characterId?: string; shieldOwned?: boolean }
-  | { type: 'room:create'; gameSlug: GameSlug; mode: string; maxPlayers: number; teamSize?: number; characterId?: string; shieldOwned?: boolean }
-  | { type: 'room:join'; roomCode: string; characterId?: string; shieldOwned?: boolean }
+  | { type: 'auth:verify'; idToken: string; displayName: string; avatarKey?: string; characterId?: string; abilityGroup?: SnowballAbilityGroup; shieldOwned?: boolean; shieldCount?: number }
+  | { type: 'room:create'; gameSlug: GameSlug; mode: string; maxPlayers: number; teamSize?: number; characterId?: string; abilityGroup?: SnowballAbilityGroup; shieldOwned?: boolean; shieldCount?: number }
+  | { type: 'room:join'; roomCode: string; characterId?: string; abilityGroup?: SnowballAbilityGroup; shieldOwned?: boolean; shieldCount?: number }
   | { type: 'room:leave' }
-  | { type: 'room:set_ready'; isReady: boolean; shieldOwned?: boolean }
+  | { type: 'room:set_ready'; isReady: boolean; shieldOwned?: boolean; shieldCount?: number }
   | { type: 'room:set_team'; teamSide: 'none' | 'a' | 'b' }
-  | { type: 'room:set_character'; characterId: string; shieldOwned?: boolean }
-  | { type: 'room:start'; shieldOwned?: boolean }
+  | { type: 'room:set_character'; characterId: string; shieldOwned?: boolean; shieldCount?: number }
+  | { type: 'room:set_ability_group'; abilityGroup: SnowballAbilityGroup }
+  | { type: 'room:start'; shieldOwned?: boolean; shieldCount?: number }
   | {
       type: 'game:snowball_input';
       moveX: number;
@@ -110,6 +114,7 @@ export type ServerWsEvent =
   | { type: 'room:state'; room: RoomSnapshot }
   | { type: 'room:closed'; reason: string }
   | { type: 'game:snowball_state'; state: unknown }
+  | { type: 'game:snowball_tick'; tick: unknown }
   | { type: 'game:party_cup_state'; state: unknown }
   | { type: 'presence:online_count'; count: number }
   | { type: 'pong'; clientTs: number; serverTs: number }

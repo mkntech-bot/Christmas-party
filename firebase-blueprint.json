@@ -318,7 +318,7 @@
     },
     "GameShopState": {
       "title": "GameShopState",
-      "description": "Owner-scoped in-game character loadout, shop unlocks, shield ownership, and runner tools.",
+      "description": "Owner-scoped in-game character loadout, shop unlocks, consumable shield inventory, and runner tools.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -326,6 +326,7 @@
         "ownedCharacters": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 48 } },
         "selectedCharacterId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-z0-9\\-]+$" },
         "snowballShieldOwned": { "type": "boolean" },
+        "snowballShieldCount": { "type": "number", "description": "Consumable Frost Shield inventory count (0-999)." },
         "ownedRunnerTools": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 48 } },
         "selectedRunnerToolId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-z0-9\\-]+$" },
         "updatedAt": { "type": "string", "format": "date-time" }

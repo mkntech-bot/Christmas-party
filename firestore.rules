@@ -212,16 +212,19 @@ service cloud.firestore {
 
     function isValidGameShop(data, uid) {
       return data.keys().hasAll(['uid', 'coins', 'ownedCharacters', 'selectedCharacterId', 'snowballShieldOwned', 'ownedRunnerTools', 'selectedRunnerToolId', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'coins', 'ownedCharacters', 'selectedCharacterId', 'snowballShieldOwned', 'ownedRunnerTools', 'selectedRunnerToolId', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'coins', 'ownedCharacters', 'selectedCharacterId', 'snowballShieldOwned', 'snowballShieldCount', 'ownedRunnerTools', 'selectedRunnerToolId', 'updatedAt']) &&
         data.uid == uid &&
         data.coins is number && data.coins >= 0 && (
           data.coins <= 1000000 ||
           (isOwnerAccount() && data.coins <= 200000000)
         ) &&
         data.ownedCharacters is list && data.ownedCharacters.size() >= 1 && data.ownedCharacters.size() <= 20 &&
+        data.ownedCharacters[0] is string &&
         data.selectedCharacterId is string && data.selectedCharacterId.size() >= 1 && data.selectedCharacterId.size() <= 48 && data.selectedCharacterId.matches('^[a-z0-9\\-]+$') &&
         data.snowballShieldOwned is bool &&
+        (!('snowballShieldCount' in data) || (data.snowballShieldCount is int && data.snowballShieldCount >= 0 && data.snowballShieldCount <= 999)) &&
         data.ownedRunnerTools is list && data.ownedRunnerTools.size() >= 1 && data.ownedRunnerTools.size() <= 20 &&
+        data.ownedRunnerTools[0] is string &&
         data.selectedRunnerToolId is string && data.selectedRunnerToolId.size() >= 1 && data.selectedRunnerToolId.size() <= 48 && data.selectedRunnerToolId.matches('^[a-z0-9\\-]+$') &&
         data.updatedAt is timestamp;
     }
@@ -645,12 +648,12 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isValidId(uid) && isOwner(uid) &&
         isValidGameShop(incoming(), uid) &&
-        (incoming().coins <= 500 || (isOwnerAccount() && incoming().coins <= 110000000)) &&
+        (incoming().coins <= 500 || (isOwnerAccount() && incoming().coins <= 200000000)) &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(uid) && isOwner(uid) &&
         isValidGameShop(incoming(), uid) &&
         incoming().uid == existing().uid &&
-        (incoming().coins <= existing().coins + 500 || (isOwnerAccount() && incoming().coins <= 110000000)) &&
+        (incoming().coins <= existing().coins + 500 || (isOwnerAccount() && incoming().coins <= 200000000)) &&
         incoming().updatedAt == request.time;
       allow delete: if false;
     }

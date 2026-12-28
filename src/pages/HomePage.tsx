@@ -86,7 +86,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
         <button
           type="button"
           onMouseEnter={() => sfx.hover()}
-          onClick={() => go({ page: 'multiplayer' }, true)}
+          onClick={() => go({ page: 'multiplayer', joinOnly: true }, true)}
           className="title-btn-join relative w-full h-[54px] sm:h-[58px] rounded-[22px] flex items-center justify-center gap-2.5 text-white overflow-hidden group"
         >
           <span className="pointer-events-none absolute top-[3px] left-[8%] right-[8%] h-[34%] rounded-full bg-white/25" />

@@ -7,6 +7,7 @@ import { SnowballArenaEngine } from '../games/snowballEngine.ts';
 import { PartyCupEngine } from '../games/partyCupEngine.ts';
 import { getGameBySlug } from '../../shared/games/registry.ts';
 import { VALID_SNOWBALL_CHARACTER_IDS } from '../../shared/snowballCharacters.ts';
+import { sanitizeAbilityGroup, type SnowballAbilityGroup } from '../../shared/snowball.ts';
 import type { ServerWsEvent } from '../../shared/types.ts';
 
 interface ClientSession {
@@ -15,7 +16,9 @@ interface ClientSession {
   displayName: string;
   avatarKey: string;
   characterId: string;
+  abilityGroup: SnowballAbilityGroup;
   shieldOwned: boolean;
+  shieldCount: number;
   emailVerified: boolean;
   isAlive: boolean;
   rateTokens: number;
@@ -25,6 +28,15 @@ interface ClientSession {
 const sanitizeCharacterId = (id?: string) =>
   id && VALID_SNOWBALL_CHARACTER_IDS.has(id) ? id : 'lia';
 
+const sanitizeShieldCount = (count?: number, owned?: boolean) => {
+  if (typeof count === 'number' && Number.isFinite(count)) {
+    return Math.max(0, Math.min(999, Math.floor(count)));
+  }
+  return owned ? 1 : 0;
+};
+
+const abilityGroupSchema = z.enum(['all', 'bolt', 'heal', 'blast', 'shield']);
+
 const clientEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('auth:verify'),
@@ -32,7 +44,9 @@ const clientEventSchema = z.discriminatedUnion('type', [
     displayName: z.string().min(1).max(40),
     avatarKey: z.string().max(64).optional(),
     characterId: z.string().max(48).optional(),
+    abilityGroup: abilityGroupSchema.optional(),
     shieldOwned: z.boolean().optional(),
+    shieldCount: z.number().int().min(0).max(999).optional(),
   }),
   z.object({
     type: z.literal('room:create'),
@@ -47,24 +61,46 @@ const clientEventSchema = z.discriminatedUnion('type', [
     maxPlayers: z.number().int().min(1).max(10),
     teamSize: z.number().int().min(1).max(5).optional(),
     characterId: z.string().max(48).optional(),
+    abilityGroup: abilityGroupSchema.optional(),
     shieldOwned: z.boolean().optional(),
+    shieldCount: z.number().int().min(0).max(999).optional(),
   }),
   z.object({
     type: z.literal('room:join'),
     roomCode: z.string().min(6).max(6),
     characterId: z.string().max(48).optional(),
+    abilityGroup: abilityGroupSchema.optional(),
     shieldOwned: z.boolean().optional(),
+    shieldCount: z.number().int().min(0).max(999).optional(),
   }),
   z.object({ type: z.literal('room:leave') }),
-  z.object({ type: z.literal('room:set_ready'), isReady: z.boolean(), shieldOwned: z.boolean().optional() }),
+  z.object({
+    type: z.literal('room:set_ready'),
+    isReady: z.boolean(),
+    shieldOwned: z.boolean().optional(),
+    shieldCount: z.number().int().min(0).max(999).optional(),
+  }),
   z.object({ type: z.literal('room:set_team'), teamSide: z.enum(['none', 'a', 'b']) }),
-  z.object({ type: z.literal('room:set_character'), characterId: z.string().min(1).max(48), shieldOwned: z.boolean().optional() }),
-  z.object({ type: z.literal('room:start'), shieldOwned: z.boolean().optional() }),
+  z.object({
+    type: z.literal('room:set_character'),
+    characterId: z.string().min(1).max(48),
+    shieldOwned: z.boolean().optional(),
+    shieldCount: z.number().int().min(0).max(999).optional(),
+  }),
+  z.object({
+    type: z.literal('room:set_ability_group'),
+    abilityGroup: abilityGroupSchema,
+  }),
+  z.object({
+    type: z.literal('room:start'),
+    shieldOwned: z.boolean().optional(),
+    shieldCount: z.number().int().min(0).max(999).optional(),
+  }),
   z.object({
     type: z.literal('game:snowball_input'),
-    moveX: z.number().min(-1).max(1),
-    moveY: z.number().min(-1).max(1),
-    aimAngle: z.number(),
+    moveX: z.number().finite().min(-1).max(1),
+    moveY: z.number().finite().min(-1).max(1),
+    aimAngle: z.number().finite(),
     throwBall: z.boolean().optional(),
     reload: z.boolean().optional(),
   }),
@@ -151,7 +187,9 @@ export function attachAuthoritativeSocketServer(server: http.Server) {
       displayName: 'Player',
       avatarKey: 'snowflake',
       characterId: 'lia',
+      abilityGroup: 'all',
       shieldOwned: false,
+      shieldCount: 0,
       emailVerified: false,
       isAlive: true,
       rateTokens: 60,
@@ -197,7 +235,9 @@ export function attachAuthoritativeSocketServer(server: http.Server) {
           session.displayName = msg.displayName;
           session.avatarKey = msg.avatarKey || 'snowflake';
           session.characterId = sanitizeCharacterId(msg.characterId);
-          session.shieldOwned = Boolean(msg.shieldOwned);
+          session.abilityGroup = sanitizeAbilityGroup(msg.abilityGroup);
+          session.shieldCount = sanitizeShieldCount(msg.shieldCount, msg.shieldOwned);
+          session.shieldOwned = session.shieldCount > 0;
           socketsByUid.set(caller.uid, session);
 
           send(socket, {
@@ -217,11 +257,15 @@ export function attachAuthoritativeSocketServer(server: http.Server) {
               displayName: session.displayName,
               avatarKey: session.avatarKey,
               characterId: session.characterId,
+              abilityGroup: session.abilityGroup,
             });
-            // Keep session characterId aligned with the authoritative room state on reconnect
+            // Keep session characterId & abilityGroup aligned with authoritative room state on reconnect
             const myRoomPlayer = rejoined.players.find((p) => p.uid === caller.uid);
             if (myRoomPlayer?.characterId) {
               session.characterId = sanitizeCharacterId(myRoomPlayer.characterId);
+            }
+            if (myRoomPlayer?.abilityGroup) {
+              session.abilityGroup = sanitizeAbilityGroup(myRoomPlayer.abilityGroup);
             }
             broadcastRoom(rejoined.roomId);
             const activeSnowball = snowballEngines.get(rejoined.roomId);
@@ -250,13 +294,19 @@ export function attachAuthoritativeSocketServer(server: http.Server) {
         if (msg.type === 'room:create') {
           const prevRoom = roomManager.getRoomForPlayer(session.uid);
           const charId = sanitizeCharacterId(msg.characterId ?? session.characterId);
+          const group = sanitizeAbilityGroup(msg.abilityGroup ?? session.abilityGroup);
           session.characterId = charId;
-          if (typeof msg.shieldOwned === 'boolean') session.shieldOwned = msg.shieldOwned;
+          session.abilityGroup = group;
+          if (typeof msg.shieldCount === 'number' || typeof msg.shieldOwned === 'boolean') {
+            session.shieldCount = sanitizeShieldCount(msg.shieldCount, msg.shieldOwned);
+            session.shieldOwned = session.shieldCount > 0;
+          }
           const room = roomManager.createRoom({
             hostUid: session.uid,
             displayName: session.displayName,
             avatarKey: session.avatarKey,
             characterId: charId,
+            abilityGroup: group,
             gameSlug: msg.gameSlug,
             mode: msg.mode,
             maxPlayers: msg.maxPlayers,
@@ -279,18 +329,27 @@ export function attachAuthoritativeSocketServer(server: http.Server) {
         } else if (msg.type === 'room:join') {
           const prevRoom = roomManager.getRoomForPlayer(session.uid);
           const charId = sanitizeCharacterId(msg.characterId ?? session.characterId);
+          const group = sanitizeAbilityGroup(msg.abilityGroup ?? session.abilityGroup);
           session.characterId = charId;
-          if (typeof msg.shieldOwned === 'boolean') session.shieldOwned = msg.shieldOwned;
+          session.abilityGroup = group;
+          if (typeof msg.shieldCount === 'number' || typeof msg.shieldOwned === 'boolean') {
+            session.shieldCount = sanitizeShieldCount(msg.shieldCount, msg.shieldOwned);
+            session.shieldOwned = session.shieldCount > 0;
+          }
           const room = roomManager.joinRoomByCode({
             roomCode: msg.roomCode,
             uid: session.uid,
             displayName: session.displayName,
             avatarKey: session.avatarKey,
             characterId: charId,
+            abilityGroup: group,
           });
           const myRoomPlayer = room.players.find((p) => p.uid === session.uid);
           if (myRoomPlayer?.characterId) {
             session.characterId = sanitizeCharacterId(myRoomPlayer.characterId);
+          }
+          if (myRoomPlayer?.abilityGroup) {
+            session.abilityGroup = sanitizeAbilityGroup(myRoomPlayer.abilityGroup);
           }
           if (prevRoom && prevRoom.roomId !== room.roomId) {
             snowballEngines.get(prevRoom.roomId)?.removePlayer(session.uid);
@@ -332,14 +391,20 @@ export function attachAuthoritativeSocketServer(server: http.Server) {
             }
           }
         } else if (msg.type === 'room:set_ready') {
-          if (typeof msg.shieldOwned === 'boolean') session.shieldOwned = msg.shieldOwned;
+          if (typeof msg.shieldCount === 'number' || typeof msg.shieldOwned === 'boolean') {
+            session.shieldCount = sanitizeShieldCount(msg.shieldCount, msg.shieldOwned);
+            session.shieldOwned = session.shieldCount > 0;
+          }
           const updated = roomManager.setReady(session.uid, msg.isReady);
           if (updated) broadcastRoom(updated.roomId);
         } else if (msg.type === 'room:set_team') {
           const updated = roomManager.setTeamSide(session.uid, msg.teamSide);
           if (updated) broadcastRoom(updated.roomId);
         } else if (msg.type === 'room:set_character') {
-          if (typeof msg.shieldOwned === 'boolean') session.shieldOwned = msg.shieldOwned;
+          if (typeof msg.shieldCount === 'number' || typeof msg.shieldOwned === 'boolean') {
+            session.shieldCount = sanitizeShieldCount(msg.shieldCount, msg.shieldOwned);
+            session.shieldOwned = session.shieldCount > 0;
+          }
           const charId = sanitizeCharacterId(msg.characterId);
           session.characterId = charId;
           const updated = roomManager.setCharacter(session.uid, charId);
@@ -347,8 +412,16 @@ export function attachAuthoritativeSocketServer(server: http.Server) {
             broadcastRoom(updated.roomId);
             partyCupEngines.get(updated.roomId)?.updatePlayerCharacter(session.uid, charId);
           }
+        } else if (msg.type === 'room:set_ability_group') {
+          const group = sanitizeAbilityGroup(msg.abilityGroup);
+          session.abilityGroup = group;
+          const updated = roomManager.setAbilityGroup(session.uid, group);
+          if (updated) broadcastRoom(updated.roomId);
         } else if (msg.type === 'room:start') {
-          if (typeof msg.shieldOwned === 'boolean') session.shieldOwned = msg.shieldOwned;
+          if (typeof msg.shieldCount === 'number' || typeof msg.shieldOwned === 'boolean') {
+            session.shieldCount = sanitizeShieldCount(msg.shieldCount, msg.shieldOwned);
+            session.shieldOwned = session.shieldCount > 0;
+          }
           const room = roomManager.getRoomForPlayer(session.uid);
           if (!room) {
             send(socket, { type: 'error', code: 'NO_ROOM', message: 'Join or create a room first.' });
@@ -416,14 +489,20 @@ export function attachAuthoritativeSocketServer(server: http.Server) {
             roomManager.setRoomStatus(room.roomId, 'in_game');
             const freshRoom = roomManager.getRoomSnapshot(room.roomId) ?? room;
             broadcastRoom(room.roomId);
-            const shieldMap = new Map<string, boolean>();
+            const shieldMap = new Map<string, number>();
             for (const p of freshRoom.players) {
-              shieldMap.set(p.uid, Boolean(socketsByUid.get(p.uid)?.shieldOwned));
+              shieldMap.set(p.uid, socketsByUid.get(p.uid)?.shieldCount ?? 0);
             }
             const broadcastState = (state: unknown) => {
               for (const uid of roomManager.getRoomPlayerUids(room.roomId)) {
                 const target = socketsByUid.get(uid);
                 if (target) send(target.socket, { type: 'game:snowball_state', state });
+              }
+            };
+            const broadcastTick = (tick: unknown) => {
+              for (const uid of roomManager.getRoomPlayerUids(room.roomId)) {
+                const target = socketsByUid.get(uid);
+                if (target) send(target.socket, { type: 'game:snowball_tick', tick });
               }
             };
             const engine = new SnowballArenaEngine(
@@ -436,7 +515,8 @@ export function attachAuthoritativeSocketServer(server: http.Server) {
                 roomManager.setRoomStatus(room.roomId, 'finished');
                 broadcastRoom(room.roomId);
               },
-              shieldMap
+              shieldMap,
+              broadcastTick
             );
             snowballEngines.set(room.roomId, engine);
             broadcastState(engine.getSnapshot());

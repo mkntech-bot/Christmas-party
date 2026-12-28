@@ -12,7 +12,7 @@ import {
   type User,
 } from 'firebase/auth';
 import {
-  getFirestore,
+  initializeFirestore,
   doc,
   getDoc,
   getDocFromServer,
@@ -29,8 +29,18 @@ import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-// CRITICAL: Explicit firestoreDatabaseId required for Enterprise databases
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// CRITICAL: Explicit firestoreDatabaseId required for Enterprise databases.
+// Auto-detect long-polling so normal WebChannel streams connect immediately while
+// still falling back cleanly inside restrictive proxies or mobile networks.
+export const db = initializeFirestore(
+  app,
+  {
+    experimentalAutoDetectLongPolling: true,
+    experimentalLongPollingOptions: { timeoutSeconds: 15 },
+    ignoreUndefinedProperties: true,
+  },
+  firebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -98,12 +108,45 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function isTransientFirestoreError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error ? String((error as { code?: unknown }).code ?? '') : '';
+  if (code === 'unavailable' || code === 'deadline-exceeded' || code === 'resource-exhausted') {
+    return true;
+  }
+  const message = error instanceof Error ? error.message.toLowerCase() : '';
+  return message.includes('the client is offline') || message.includes('backend didn\'t respond');
+}
+
+export async function withFirestoreRetry<T>(
+  operation: () => Promise<T>,
+  maxRetries = 2
+): Promise<T> {
+  let attempt = 0;
+  let lastError: unknown;
+  while (attempt <= maxRetries) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+      if (attempt >= maxRetries || !isTransientFirestoreError(error)) {
+        throw error;
+      }
+      const delayMs = 600 * Math.pow(2, attempt);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      attempt += 1;
+    }
+  }
+  throw lastError;
+}
+
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('Firestore backend temporarily unreachable; operating in offline mode until reconnected.');
     }
   }
 }
@@ -163,7 +206,7 @@ export async function ensureUserProfile(user: User, preferredName?: string): Pro
     // 1. Read public profile
     let profileSnap;
     try {
-      profileSnap = await getDoc(profileRef);
+      profileSnap = await withFirestoreRetry(() => getDoc(profileRef));
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, profilePath);
     }
@@ -171,7 +214,7 @@ export async function ensureUserProfile(user: User, preferredName?: string): Pro
     // 2. Read private user record (owner-only PII) so we never overwrite an existing doc
     let userSnap;
     try {
-      userSnap = await getDoc(userRef);
+      userSnap = await withFirestoreRetry(() => getDoc(userRef));
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, userPath);
     }
@@ -179,17 +222,19 @@ export async function ensureUserProfile(user: User, preferredName?: string): Pro
     // 3. Ensure private PII record exists (created only if absent)
     if (!userSnap.exists()) {
       try {
-        await setDoc(userRef, {
-          uid: user.uid,
-          email: (user.email || '').slice(0, 254),
-          notificationPrefs: {
-            teamChallenges: true,
-            friendRequests: true,
-            roomInvites: true,
-          },
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        await withFirestoreRetry(() =>
+          setDoc(userRef, {
+            uid: user.uid,
+            email: (user.email || '').slice(0, 254),
+            notificationPrefs: {
+              teamChallenges: true,
+              friendRequests: true,
+              roomInvites: true,
+            },
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, userPath);
       }
@@ -232,11 +277,13 @@ export async function ensureUserProfile(user: User, preferredName?: string): Pro
     };
 
     try {
-      await setDoc(profileRef, {
-        ...profilePayload,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await withFirestoreRetry(() =>
+        setDoc(profileRef, {
+          ...profilePayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, profilePath);
     }
@@ -278,7 +325,7 @@ export async function fetchTeamsDirectory(maxItems = 24) {
   const path = 'teams';
   try {
     const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(maxItems));
-    const snap = await getDocs(q);
+    const snap = await withFirestoreRetry(() => getDocs(q));
     return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -293,7 +340,7 @@ export async function fetchLeaderboard(boardKey: string, maxItems = 25) {
       orderBy('points', 'desc'),
       limit(maxItems)
     );
-    const snap = await getDocs(q);
+    const snap = await withFirestoreRetry(() => getDocs(q));
     return snap.docs.map((d, idx) => ({
       rank: idx + 1,
       ...(d.data() as {

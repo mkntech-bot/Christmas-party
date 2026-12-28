@@ -56,6 +56,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return unsubscribe;
   }, [loadProfile]);
 
+  useEffect(() => {
+    if (!user || !profileError) return;
+    const handleOnline = () => {
+      if (auth.currentUser) {
+        void loadProfile(auth.currentUser);
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [user, profileError, loadProfile]);
+
   const openAuthModal = useCallback((tab: 'signin' | 'signup' = 'signin') => {
     setAuthModalTab(tab);
     setIsAuthModalOpen(true);

@@ -15,7 +15,7 @@ import { LeaderboardsPage } from './pages/LeaderboardsPage.tsx';
 import { RewardsPage } from './pages/RewardsPage.tsx';
 import { ProfilePage } from './pages/ProfilePage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
-import { setMusicEnabled, setSfxMuted, sfx } from './games/sfx.ts';
+import { isMusicEnabled, isSfxMuted, setMusicEnabled, setSfxMuted, sfx } from './games/sfx.ts';
 
 function getInitialRoute(): AppRoute {
   try {
@@ -52,8 +52,8 @@ function AppShell() {
       return true;
     }
   });
-  const [muted, setMuted] = useState(false);
-  const [musicOn, setMusicOn] = useState(false);
+  const [muted, setMuted] = useState<boolean>(() => isSfxMuted());
+  const [musicOn, setMusicOn] = useState<boolean>(() => isMusicEnabled());
   const [inActiveGame, setInActiveGame] = useState(false);
 
   useEffect(() => {
@@ -125,6 +125,7 @@ function AppShell() {
         {route.page === 'multiplayer' && (
           <MultiplayerPage
             initialRoomCode={route.roomCode}
+            joinOnly={route.joinOnly}
             onNavigate={setRoute}
             onActiveGameChange={setInActiveGame}
           />

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { GameSlug, RoomPlayerState, RoomSnapshot } from '../../shared/types.ts';
+import type { SnowballAbilityGroup } from '../../shared/snowball.ts';
 import { getGameBySlug } from '../../shared/games/registry.ts';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -53,6 +54,7 @@ export class RoomManager {
     displayName: string;
     avatarKey: string;
     characterId?: string;
+    abilityGroup?: SnowballAbilityGroup;
     gameSlug: GameSlug;
     mode: string;
     maxPlayers: number;
@@ -76,6 +78,7 @@ export class RoomManager {
       displayName: params.displayName.slice(0, 40) || 'Player',
       avatarKey: params.avatarKey.slice(0, 64) || 'snowflake',
       characterId: params.characterId || 'lia',
+      abilityGroup: params.abilityGroup || 'all',
       teamSide: modeDef.isTeamMode ? 'a' : 'none',
       isReady: false,
       connected: true,
@@ -112,6 +115,7 @@ export class RoomManager {
     displayName: string;
     avatarKey: string;
     characterId?: string;
+    abilityGroup?: SnowballAbilityGroup;
   }): RoomSnapshot {
     const normalized = params.roomCode.trim().toUpperCase();
     const roomId = this.roomIdByCode.get(normalized);
@@ -121,11 +125,14 @@ export class RoomManager {
 
     const existing = room.players.find((p) => p.uid === params.uid);
     if (existing) {
-      // Idempotent reconnect: preserve existing characterId unless it was missing
+      // Idempotent reconnect: preserve existing characterId & abilityGroup unless missing
       existing.connected = true;
       existing.disconnectedAt = null;
       if (!existing.characterId && params.characterId) {
         existing.characterId = params.characterId;
+      }
+      if (!existing.abilityGroup && params.abilityGroup) {
+        existing.abilityGroup = params.abilityGroup;
       }
       const timer = room.graceTimers.get(params.uid);
       if (timer) {
@@ -159,6 +166,7 @@ export class RoomManager {
       displayName: params.displayName.slice(0, 40) || 'Player',
       avatarKey: params.avatarKey.slice(0, 64) || 'snowflake',
       characterId: params.characterId || 'lia',
+      abilityGroup: params.abilityGroup || 'all',
       teamSide,
       isReady: false,
       connected: true,
@@ -203,6 +211,18 @@ export class RoomManager {
       player.characterId = characterId;
       player.isReady = false;
     }
+    return this.toSnapshot(room);
+  }
+
+  public setAbilityGroup(uid: string, abilityGroup: SnowballAbilityGroup): RoomSnapshot | null {
+    const roomId = this.playerRoomMap.get(uid);
+    if (!roomId) return null;
+    const room = this.roomsById.get(roomId);
+    if (!room || (room.status !== 'waiting' && room.status !== 'finished')) return null;
+    const player = room.players.find((p) => p.uid === uid);
+    if (!player) return null;
+    // Only update this player's starting ability group; never overwrite others or force-unready
+    player.abilityGroup = abilityGroup;
     return this.toSnapshot(room);
   }
 

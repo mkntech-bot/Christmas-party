@@ -6,7 +6,7 @@ import { sfx } from '../games/sfx.ts';
 export type AppRoute =
   | { page: 'home' }
   | { page: 'games' }
-  | { page: 'multiplayer'; roomCode?: string }
+  | { page: 'multiplayer'; roomCode?: string; joinOnly?: boolean }
   | { page: 'game-detail'; slug: string; autoPlay?: boolean; roomCode?: string }
   | { page: 'teams' }
   | { page: 'leaderboards' }

@@ -1,16 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext.tsx';
 import type { ClientWsEvent, GameSlug, RoomSnapshot, ServerWsEvent } from '../../shared/types.ts';
-import type { SnowballMatchSnapshot } from '../../shared/snowball.ts';
+import type {
+  SnowballAbilityGroup,
+  SnowballMatchSnapshot,
+  SnowballTickSnapshot,
+} from '../../shared/snowball.ts';
+import { sanitizeAbilityGroup } from '../../shared/snowball.ts';
 import type { PartyCupMatchSnapshot, RibbonColor } from '../../shared/partyCup.ts';
 
-export function useGameSocket(characterId?: string, shieldOwned = false) {
+export function useGameSocket(
+  characterId?: string,
+  shieldOwned = false,
+  shieldCount?: number,
+  abilityGroup?: SnowballAbilityGroup
+) {
   const { user, profile } = useAuth();
   const wsRef = useRef<WebSocket | null>(null);
   const characterIdRef = useRef(characterId || 'lia');
   characterIdRef.current = characterId || 'lia';
-  const shieldOwnedRef = useRef(Boolean(shieldOwned));
-  shieldOwnedRef.current = Boolean(shieldOwned);
+  const abilityGroupRef = useRef<SnowballAbilityGroup>(sanitizeAbilityGroup(abilityGroup));
+  abilityGroupRef.current = sanitizeAbilityGroup(abilityGroup);
+  const resolvedShieldCount =
+    typeof shieldCount === 'number' && Number.isFinite(shieldCount)
+      ? Math.max(0, Math.floor(shieldCount))
+      : shieldOwned
+      ? 1
+      : 0;
+  const shieldCountRef = useRef(resolvedShieldCount);
+  shieldCountRef.current = resolvedShieldCount;
+  const shieldOwnedRef = useRef(resolvedShieldCount > 0);
+  shieldOwnedRef.current = resolvedShieldCount > 0;
 
   const [connected, setConnected] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
@@ -18,10 +38,29 @@ export function useGameSocket(characterId?: string, shieldOwned = false) {
   const roomRef = useRef<RoomSnapshot | null>(null);
   roomRef.current = room;
   const [snowballState, setSnowballState] = useState<SnowballMatchSnapshot | null>(null);
+  const snowballStateRef = useRef<SnowballMatchSnapshot | null>(null);
+  const snowballListenersRef = useRef<Set<(snap: SnowballMatchSnapshot | null) => void>>(new Set());
   const [partyCupState, setPartyCupState] = useState<PartyCupMatchSnapshot | null>(null);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [onlineCount, setOnlineCount] = useState(0);
   const [lastError, setLastError] = useState<string | null>(null);
+
+  const notifySnowballListeners = useCallback((snap: SnowballMatchSnapshot | null) => {
+    snowballStateRef.current = snap;
+    for (const cb of snowballListenersRef.current) {
+      cb(snap);
+    }
+  }, []);
+
+  const subscribeSnowballState = useCallback((cb: (snap: SnowballMatchSnapshot | null) => void) => {
+    snowballListenersRef.current.add(cb);
+    if (snowballStateRef.current) {
+      cb(snowballStateRef.current);
+    }
+    return () => {
+      snowballListenersRef.current.delete(cb);
+    };
+  }, []);
 
   const sendEvent = useCallback((event: ClientWsEvent) => {
     const ws = wsRef.current;
@@ -34,6 +73,7 @@ export function useGameSocket(characterId?: string, shieldOwned = false) {
     if (!user) {
       setAuthenticated(false);
       setRoom(null);
+      notifySnowballListeners(null);
       setSnowballState(null);
       setPartyCupState(null);
       return;
@@ -61,7 +101,9 @@ export function useGameSocket(characterId?: string, shieldOwned = false) {
             displayName: profile?.displayName || user.displayName || 'Player',
             avatarKey: profile?.avatarKey || 'pine-crest',
             characterId: characterIdRef.current,
+            abilityGroup: abilityGroupRef.current,
             shieldOwned: shieldOwnedRef.current,
+            shieldCount: shieldCountRef.current,
           });
         } catch {
           setLastError('Unable to verify sign-in token for live room server.');
@@ -82,11 +124,35 @@ export function useGameSocket(characterId?: string, shieldOwned = false) {
             setLastError(null);
           } else if (msg.type === 'room:closed') {
             setRoom(null);
+            notifySnowballListeners(null);
             setSnowballState(null);
             setPartyCupState(null);
             setLastError(msg.reason);
           } else if (msg.type === 'game:snowball_state') {
-            setSnowballState(msg.state as SnowballMatchSnapshot);
+            const full = msg.state as SnowballMatchSnapshot;
+            notifySnowballListeners(full);
+            setSnowballState(full);
+          } else if (msg.type === 'game:snowball_tick') {
+            const tick = msg.tick as SnowballTickSnapshot;
+            const base = snowballStateRef.current;
+            if (base && base.matchId === tick.matchId) {
+              const merged: SnowballMatchSnapshot = {
+                ...base,
+                phase: tick.phase,
+                remainingMs: tick.remainingMs,
+                players: tick.players,
+                projectiles: tick.projectiles,
+                zones: tick.zones ?? [],
+                lightningBolts: tick.lightningBolts ?? [],
+                clones: tick.clones ?? [],
+                events: tick.events ?? [],
+              };
+              notifySnowballListeners(merged);
+              // Only trigger a React render on phase changes / match end; 20Hz gameplay reads via subscribeSnowballState
+              if (base.phase !== tick.phase || tick.phase === 'finished') {
+                setSnowballState(merged);
+              }
+            }
           } else if (msg.type === 'game:party_cup_state') {
             const snap = msg.state as PartyCupMatchSnapshot;
             setClockOffsetMs(snap.serverTs - Date.now());
@@ -118,7 +184,7 @@ export function useGameSocket(characterId?: string, shieldOwned = false) {
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, [user, profile?.displayName, profile?.avatarKey, sendEvent]);
+  }, [user, profile?.displayName, profile?.avatarKey, sendEvent, notifySnowballListeners]);
 
   const setCharacter = useCallback(
     (nextCharacterId: string) => {
@@ -129,6 +195,20 @@ export function useGameSocket(characterId?: string, shieldOwned = false) {
         type: 'room:set_character',
         characterId: nextCharacterId,
         shieldOwned: shieldOwnedRef.current,
+        shieldCount: shieldCountRef.current,
+      });
+    },
+    [sendEvent]
+  );
+
+  const setAbilityGroup = useCallback(
+    (nextGroup: SnowballAbilityGroup) => {
+      const clean = sanitizeAbilityGroup(nextGroup);
+      abilityGroupRef.current = clean;
+      if (roomRef.current?.status === 'in_game') return;
+      sendEvent({
+        type: 'room:set_ability_group',
+        abilityGroup: clean,
       });
     },
     [sendEvent]
@@ -136,6 +216,7 @@ export function useGameSocket(characterId?: string, shieldOwned = false) {
 
   const createRoom = useCallback(
     (gameSlug: GameSlug, mode: string, maxPlayers: number, teamSize = 2) => {
+      notifySnowballListeners(null);
       setSnowballState(null);
       setPartyCupState(null);
       sendEvent({
@@ -145,36 +226,47 @@ export function useGameSocket(characterId?: string, shieldOwned = false) {
         maxPlayers,
         teamSize,
         characterId: characterIdRef.current,
+        abilityGroup: abilityGroupRef.current,
         shieldOwned: shieldOwnedRef.current,
+        shieldCount: shieldCountRef.current,
       });
     },
-    [sendEvent]
+    [sendEvent, notifySnowballListeners]
   );
 
   const joinRoom = useCallback(
     (roomCode: string) => {
+      notifySnowballListeners(null);
       setSnowballState(null);
       setPartyCupState(null);
       sendEvent({
         type: 'room:join',
         roomCode: roomCode.trim().toUpperCase(),
         characterId: characterIdRef.current,
+        abilityGroup: abilityGroupRef.current,
         shieldOwned: shieldOwnedRef.current,
+        shieldCount: shieldCountRef.current,
       });
     },
-    [sendEvent]
+    [sendEvent, notifySnowballListeners]
   );
 
   const leaveRoom = useCallback(() => {
     sendEvent({ type: 'room:leave' });
     setRoom(null);
+    notifySnowballListeners(null);
     setSnowballState(null);
     setPartyCupState(null);
-  }, [sendEvent]);
+  }, [sendEvent, notifySnowballListeners]);
 
   const setReady = useCallback(
     (isReady: boolean) => {
-      sendEvent({ type: 'room:set_ready', isReady, shieldOwned: shieldOwnedRef.current });
+      sendEvent({
+        type: 'room:set_ready',
+        isReady,
+        shieldOwned: shieldOwnedRef.current,
+        shieldCount: shieldCountRef.current,
+      });
     },
     [sendEvent]
   );
@@ -187,7 +279,11 @@ export function useGameSocket(characterId?: string, shieldOwned = false) {
   );
 
   const startMatch = useCallback(() => {
-    sendEvent({ type: 'room:start', shieldOwned: shieldOwnedRef.current });
+    sendEvent({
+      type: 'room:start',
+      shieldOwned: shieldOwnedRef.current,
+      shieldCount: shieldCountRef.current,
+    });
   }, [sendEvent]);
 
   const sendSnowballInput = useCallback(
@@ -236,7 +332,10 @@ export function useGameSocket(characterId?: string, shieldOwned = false) {
   );
 
   const clearError = useCallback(() => setLastError(null), []);
-  const clearSnowballState = useCallback(() => setSnowballState(null), []);
+  const clearSnowballState = useCallback(() => {
+    notifySnowballListeners(null);
+    setSnowballState(null);
+  }, [notifySnowballListeners]);
   const clearPartyCupState = useCallback(() => setPartyCupState(null), []);
 
   return {
@@ -244,6 +343,7 @@ export function useGameSocket(characterId?: string, shieldOwned = false) {
     authenticated,
     room,
     snowballState,
+    subscribeSnowballState,
     partyCupState,
     clockOffsetMs,
     onlineCount,
@@ -255,6 +355,7 @@ export function useGameSocket(characterId?: string, shieldOwned = false) {
     setReady,
     setTeamSide,
     setCharacter,
+    setAbilityGroup,
     startMatch,
     sendSnowballInput,
     sendSnowballAbility,

@@ -6,14 +6,22 @@ import { PrivateRoomLobby } from '../components/PrivateRoomLobby.tsx';
 import { SnowballFightArena } from '../games/SnowballFightArena.tsx';
 import { ChristmasMiniGames } from '../games/ChristmasMiniGames.tsx';
 import { useGameSocket } from '../hooks/useGameSocket.ts';
+import { useLandscapeLock } from '../hooks/useLandscapeLock.ts';
+import { RotateToLandscapePrompt } from '../components/mobile/RotateToLandscapePrompt.tsx';
 import { useAuth } from '../contexts/AuthContext.tsx';
 import { usePlayerProgress } from '../contexts/PlayerProgressContext.tsx';
 import { sfx } from '../games/sfx.ts';
 import type { AppRoute } from '../components/TopBar.tsx';
 import type { GameSlug } from '../../shared/types.ts';
+import {
+  SNOWBALL_ABILITY_GROUP_STORAGE_KEY,
+  sanitizeAbilityGroup,
+  type SnowballAbilityGroup,
+} from '../../shared/snowball.ts';
 
 interface MultiplayerPageProps {
   initialRoomCode?: string;
+  joinOnly?: boolean;
   onNavigate: (next: AppRoute) => void;
   onActiveGameChange?: (active: boolean) => void;
 }
@@ -22,19 +30,43 @@ const MULTIPLAYER_GAMES: GameSlug[] = ['snowball-fight-arena', 'christmas-mini-g
 
 export function MultiplayerPage({
   initialRoomCode = '',
+  joinOnly = false,
+  onNavigate,
   onActiveGameChange,
 }: MultiplayerPageProps) {
   const { user, profile } = useAuth();
   const progress = usePlayerProgress();
-  const socket = useGameSocket(progress.selectedCharacterId, progress.snowballShieldOwned);
+  const [selectedAbilityGroup, setSelectedAbilityGroup] = useState<SnowballAbilityGroup>(() => {
+    try {
+      return sanitizeAbilityGroup(window.localStorage.getItem(SNOWBALL_ABILITY_GROUP_STORAGE_KEY));
+    } catch {
+      return 'all';
+    }
+  });
+  const socket = useGameSocket(
+    progress.selectedCharacterId,
+    progress.snowballShieldOwned,
+    progress.snowballShieldCount,
+    selectedAbilityGroup
+  );
+  const handleSelectAbilityGroup = (group: SnowballAbilityGroup) => {
+    const clean = sanitizeAbilityGroup(group);
+    setSelectedAbilityGroup(clean);
+    try {
+      window.localStorage.setItem(SNOWBALL_ABILITY_GROUP_STORAGE_KEY, clean);
+    } catch {
+      // Ignore storage quota errors
+    }
+    socket.setAbilityGroup(clean);
+  };
   const [selectedSlug, setSelectedSlug] = useState<GameSlug>('snowball-fight-arena');
-  const [hasPickedGame, setHasPickedGame] = useState<boolean>(Boolean(initialRoomCode));
+  const [hasPickedGame, setHasPickedGame] = useState<boolean>(Boolean(initialRoomCode || joinOnly));
 
   useEffect(() => {
-    if (initialRoomCode) {
+    if (initialRoomCode || joinOnly) {
       setHasPickedGame(true);
     }
-  }, [initialRoomCode]);
+  }, [initialRoomCode, joinOnly]);
 
   const activeGameSlug: GameSlug = socket.room?.gameSlug ?? selectedSlug;
   const activeGame = getGameBySlug(activeGameSlug)!;
@@ -46,10 +78,31 @@ export function MultiplayerPage({
 
   const isInMatch = Boolean(socket.snowballState || socket.partyCupState);
 
+  const inSnowballFlow = Boolean(
+    socket.snowballState ||
+      socket.room?.gameSlug === 'snowball-fight-arena' ||
+      (hasPickedGame && selectedSlug === 'snowball-fight-arena' && !joinOnly) ||
+      (joinOnly && !socket.room)
+  );
+  const landscape = useLandscapeLock(inSnowballFlow);
+
   useEffect(() => {
     onActiveGameChange?.(isInMatch);
     return () => onActiveGameChange?.(false);
   }, [isInMatch, onActiveGameChange]);
+
+  const syncErrorBanner = progress.lastSyncError ? (
+    <div className="mb-3 px-4 py-2.5 rounded-xl bg-[#4e161a]/95 border-2 border-[#FF7B7F]/70 text-xs font-bold text-[#FFD5D6] flex items-center justify-between gap-3">
+      <span>{progress.lastSyncError}</span>
+      <button
+        type="button"
+        onClick={progress.clearSyncError}
+        className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-lg bg-[#7f1d1d] hover:bg-[#991b1b] text-white shrink-0"
+      >
+        Dismiss
+      </button>
+    </div>
+  ) : null;
 
   if (socket.partyCupState) {
     return (
@@ -77,35 +130,94 @@ export function MultiplayerPage({
     const myMatchCharId =
       socket.snowballState.players.find((p) => p.uid === user?.uid)?.characterId ??
       progress.selectedCharacterId;
+    const myMatchGroup = sanitizeAbilityGroup(
+      socket.room?.players.find((p) => p.uid === user?.uid)?.abilityGroup ?? selectedAbilityGroup
+    );
     return (
-      <SnowballFightArena
-        modeLabel={`Live Room ${socket.room?.roomCode ?? ''}`.trim()}
-        modeId={roomModeId}
-        localPlayerName={profile?.displayName || user?.displayName || 'You'}
-        selectedCharacterId={myMatchCharId}
-        shieldOwned={progress.snowballShieldOwned}
-        onMatchEnd={(coins) => progress.awardCoins(coins)}
-        onlineState={socket.snowballState}
-        onlineUid={user?.uid ?? null}
-        isHost={isHost}
-        onOnlineInput={socket.sendSnowballInput}
-        onOnlineAbility={socket.sendSnowballAbility}
-        onOnlineShield={socket.sendSnowballShield}
-        onPlayAgain={() => {
-          if (isHost) {
-            socket.startMatch();
-          } else {
-            socket.setReady(true);
-            socket.clearSnowballState();
+      <>
+        <SnowballFightArena
+          modeLabel={`Live Room ${socket.room?.roomCode ?? ''}`.trim()}
+          modeId={roomModeId}
+          localPlayerName={profile?.displayName || user?.displayName || 'You'}
+          selectedCharacterId={myMatchCharId}
+          initialAbilityGroup={myMatchGroup}
+          shieldOwned={progress.snowballShieldOwned}
+          shieldCount={progress.snowballShieldCount}
+          onShieldConsumed={(remaining) => {
+            void progress.consumeShield(remaining);
+          }}
+          onMatchEnd={(coins) => progress.awardCoins(coins)}
+          onlineState={socket.snowballState}
+          subscribeSnowballState={socket.subscribeSnowballState}
+          onlineUid={user?.uid ?? null}
+          isHost={isHost}
+          onOnlineInput={socket.sendSnowballInput}
+          onOnlineAbility={socket.sendSnowballAbility}
+          onOnlineShield={socket.sendSnowballShield}
+          onPlayAgain={() => {
+            if (isHost) {
+              socket.startMatch();
+            } else {
+              socket.setReady(true);
+              socket.clearSnowballState();
+            }
+          }}
+          onBackToLobby={() => socket.clearSnowballState()}
+          onLeaveGame={() => {
+            socket.leaveRoom();
+            setHasPickedGame(false);
+          }}
+          onExit={() => socket.clearSnowballState()}
+        />
+        <RotateToLandscapePrompt
+          visible={landscape.isPortraitMobile}
+          onRetryLock={landscape.attemptLandscapeLock}
+        />
+      </>
+    );
+  }
+
+  // Dedicated Join-Room-Only screen (no Create Room or game picker)
+  if (joinOnly && !socket.room) {
+    return (
+      <div className="relative z-10 max-w-lg mx-auto px-4 sm:px-6 pt-[82px] pb-8 space-y-4 screen-enter">
+        {syncErrorBanner}
+        <PrivateRoomLobby
+          game={activeGame}
+          selectedModeId={selectedModeId}
+          initialRoomCode={initialRoomCode}
+          joinOnly
+          onBack={() => onNavigate({ page: 'home' })}
+          connected={socket.connected}
+          authenticated={socket.authenticated}
+          onlineCount={socket.onlineCount}
+          room={socket.room}
+          lastError={socket.lastError}
+          selectedCharacterId={progress.selectedCharacterId}
+          selectedAbilityGroup={selectedAbilityGroup}
+          ownedCharacters={progress.ownedCharacters}
+          coins={progress.coins}
+          onSelectCharacter={(charId) => {
+            progress.selectCharacter(charId);
+            socket.setCharacter(charId);
+          }}
+          onSelectAbilityGroup={handleSelectAbilityGroup}
+          onBuyCharacter={progress.buyCharacter}
+          onClearError={socket.clearError}
+          onCreateRoom={(mode, maxPlayers, teamSize) =>
+            socket.createRoom(activeGame.slug, mode, maxPlayers, teamSize)
           }
-        }}
-        onBackToLobby={() => socket.clearSnowballState()}
-        onLeaveGame={() => {
-          socket.leaveRoom();
-          setHasPickedGame(false);
-        }}
-        onExit={() => socket.clearSnowballState()}
-      />
+          onJoinRoom={(code) => socket.joinRoom(code)}
+          onLeaveRoom={socket.leaveRoom}
+          onSetReady={socket.setReady}
+          onSetTeamSide={socket.setTeamSide}
+          onStartMatch={socket.startMatch}
+        />
+        <RotateToLandscapePrompt
+          visible={landscape.isPortraitMobile}
+          onRetryLock={landscape.attemptLandscapeLock}
+        />
+      </div>
     );
   }
 
@@ -122,7 +234,7 @@ export function MultiplayerPage({
             type="button"
             onClick={() => {
               sfx.click();
-              setHasPickedGame(true);
+              onNavigate({ page: 'multiplayer', joinOnly: true });
             }}
             className="game-btn-blue inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl border-2 border-[#93c5fd] text-xs font-black uppercase tracking-wider text-white party-stroke-text whitespace-nowrap"
           >
@@ -231,6 +343,7 @@ export function MultiplayerPage({
         </div>
       )}
 
+      {syncErrorBanner}
       <PrivateRoomLobby
         game={activeGame}
         selectedModeId={selectedModeId}
@@ -241,12 +354,14 @@ export function MultiplayerPage({
         room={socket.room}
         lastError={socket.lastError}
         selectedCharacterId={progress.selectedCharacterId}
+        selectedAbilityGroup={selectedAbilityGroup}
         ownedCharacters={progress.ownedCharacters}
         coins={progress.coins}
         onSelectCharacter={(charId) => {
           progress.selectCharacter(charId);
           socket.setCharacter(charId);
         }}
+        onSelectAbilityGroup={handleSelectAbilityGroup}
         onBuyCharacter={progress.buyCharacter}
         onClearError={socket.clearError}
         onCreateRoom={(mode, maxPlayers, teamSize) =>
@@ -257,6 +372,10 @@ export function MultiplayerPage({
         onSetReady={socket.setReady}
         onSetTeamSide={socket.setTeamSide}
         onStartMatch={socket.startMatch}
+      />
+      <RotateToLandscapePrompt
+        visible={landscape.isPortraitMobile}
+        onRetryLock={landscape.attemptLandscapeLock}
       />
     </div>
   );
