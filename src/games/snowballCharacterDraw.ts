@@ -3,15 +3,19 @@ import { BLADE_WINGS_RADIUS, angleToFacing8 } from '../../shared/snowball.ts';
 
 export interface ActiveCharVisualFlags {
   shieldActive?: boolean;
+  barrierStyle?: 'shield' | 'ward' | 'crown';
   frozen?: boolean;
   cursed?: boolean;
   slowed?: boolean;
+  stunned?: boolean;
   blazing?: boolean;
   wingsActive?: boolean;
+  skipFloorBlades?: boolean;
   healing?: boolean;
   dashing?: boolean;
   isClone?: boolean;
   throwAnim?: number; // 0..1 follow-through decay
+  castAnim?: number; // 0..1 ability cast activation & recovery
   hitFlash?: number; // 0..1 recoil & white flash
   defeated?: boolean;
   victory?: boolean;
@@ -149,8 +153,9 @@ export function drawHeroCharacter(
       v.outfitStyle !== 'devil' &&
       v.outfitStyle !== 'blazing-hero');
 
-  // Movement drives visual orientation; aimAngle stays independent for shooting & held snowball!
-  const moveOrient = facingAngle !== undefined ? facingAngle : aimAngle;
+  // Movement drives visual orientation; Lia spins smoothly while Blade Wings are active!
+  const baseOrient = facingAngle !== undefined ? facingAngle : aimAngle;
+  const moveOrient = flags.wingsActive && !flags.defeated ? animTime * 11.2 : baseOrient;
   const dir8 = angleToFacing8(moveOrient);
   const cosF = Math.cos(moveOrient);
   const sinF = Math.sin(moveOrient);
@@ -170,23 +175,31 @@ export function drawHeroCharacter(
   const strideY = stridePhase * sinF * 4.2;
   const idleSway = !isMoving && !flags.defeated ? Math.sin(animTime * (isFemale ? 3.8 : 2.8)) : 0;
 
+  const castAmt = Math.max(0, Math.min(1, flags.castAnim ?? 0));
+  const castPop = Math.sin(castAmt * Math.PI) * 7.5;
+  const hitRecoil = flags.hitFlash && flags.hitFlash > 0 ? flags.hitFlash : 0;
+
   const bob = flags.defeated
     ? 6
     : flags.victory
       ? -Math.abs(Math.sin(animTime * 7.5)) * 10
-      : isMoving
-        ? -Math.abs(stridePhase) * (isFemale ? 3.1 : 2.2)
-        : idleSway * (isFemale ? 1.5 : 0.95);
+      : flags.wingsActive
+        ? -4.5 - Math.abs(Math.sin(animTime * 14)) * 3.5
+        : (isMoving
+            ? -Math.abs(stridePhase) * (isFemale ? 3.1 : 2.2)
+            : idleSway * (isFemale ? 1.5 : 0.95)) - castPop;
 
   const lean = flags.defeated
     ? (facingLeft ? -0.42 : 0.42)
-    : flags.hitFlash && flags.hitFlash > 0
-      ? (facingLeft ? 0.16 : -0.16) * flags.hitFlash
-      : isMoving
-        ? cosF * 0.085 + stridePhase * (isFemale ? 0.04 : 0.055) * (faceDirX || 1)
-        : isFemale
-          ? idleSway * 0.025
-          : 0;
+    : hitRecoil > 0
+      ? (facingLeft ? 0.22 : -0.22) * hitRecoil
+      : flags.dashing
+        ? (cosF >= 0 ? 0.24 : -0.24)
+        : isMoving
+          ? cosF * 0.085 + stridePhase * (isFemale ? 0.04 : 0.055) * (faceDirX || 1)
+          : isFemale
+            ? idleSway * 0.025
+            : 0;
 
   // Secondary motion trail opposite movement direction (ponytails, braids, scarves, capes)
   const hairSwingX = isMoving ? -cosF * 11 + Math.sin(animTime * strideFreq + 0.8) * 2.2 : Math.sin(animTime * 3.1) * 1.6;
@@ -477,8 +490,8 @@ export function drawHeroCharacter(
     ctx.globalAlpha = 0.58;
   }
 
-  // Lia's Blade Wings orbiting ring drawn in world space around the character at exact server radius
-  if (flags.wingsActive) {
+  // Lia's Blade Wings fallback flat ring (skipped when SnowballFightArena draws the true 2.5D floor projection!)
+  if (flags.wingsActive && !flags.skipFloorBlades) {
     ctx.save();
     const r = BLADE_WINGS_RADIUS;
     ctx.strokeStyle = 'rgba(125, 211, 252, 0.52)';
@@ -548,18 +561,43 @@ export function drawHeroCharacter(
     ctx.restore();
   }
 
-  // Apply body bob, lean, and subtle spin when Blade Wings active
+  // Apply body bob, lean, energetic cast squash/stretch, and speed lines when dashing
   ctx.translate(0, bob);
-  ctx.rotate(lean + (flags.wingsActive ? Math.sin(animTime * 28) * 0.06 : 0));
+  if (castAmt > 0.02) {
+    const stretch = 1 + Math.sin(castAmt * Math.PI) * 0.14;
+    ctx.scale(1 / Math.sqrt(stretch), stretch);
+  } else if (hitRecoil > 0.05) {
+    const squash = 1 + hitRecoil * 0.11;
+    ctx.scale(squash, 1 / squash);
+  }
+  ctx.rotate(lean);
+
+  // Crisp speed wind streaks slicing past character during dashes / rushes / ice slides
+  if (flags.dashing && !flags.defeated) {
+    ctx.save();
+    ctx.strokeStyle = v.hasFieryAura ? 'rgba(253, 224, 71, 0.85)' : 'rgba(224, 242, 254, 0.88)';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    const dir = cosF >= 0 ? -1 : 1;
+    for (let i = 0; i < 3; i++) {
+      const sy = -28 + i * 16;
+      const sx = dir * (16 + ((animTime * 90 + i * 11) % 14));
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + dir * 18, sy + sinF * 4);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   // Ability power ring underneath hero during active abilities
   if (flags.abilityActive && !flags.wingsActive && !flags.defeated) {
     ctx.save();
     ctx.strokeStyle = v.accentColor || '#FFD859';
-    ctx.lineWidth = 2.4;
-    ctx.globalAlpha *= 0.65;
+    ctx.lineWidth = 2.6;
+    ctx.globalAlpha *= 0.72;
     ctx.beginPath();
-    ctx.ellipse(0, 12, 24 + Math.sin(animTime * 14) * 3, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 12, 25 + Math.sin(animTime * 14) * 3, 10, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
@@ -568,25 +606,31 @@ export function drawHeroCharacter(
   if (v.hasFieryAura || flags.blazing) {
     ctx.save();
     const pulse = 1 + Math.sin(animTime * 10) * 0.1;
-    const grad = ctx.createRadialGradient(0, -10, 8, 0, -10, (flags.blazing ? 52 : 35) * pulse);
-    grad.addColorStop(0, 'rgba(253, 224, 71, 0.54)');
-    grad.addColorStop(0.55, 'rgba(249, 115, 22, 0.36)');
+    const grad = ctx.createRadialGradient(0, -10, 8, 0, -10, (flags.blazing ? 56 : 36) * pulse);
+    grad.addColorStop(0, 'rgba(253, 224, 71, 0.58)');
+    grad.addColorStop(0.55, 'rgba(249, 115, 22, 0.38)');
     grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(0, -10, (flags.blazing ? 52 : 35) * pulse, 0, Math.PI * 2);
+    ctx.arc(0, -10, (flags.blazing ? 56 : 36) * pulse, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
-  // Healing Snow sparkle aura
+  // Healing Snow warm light beam + glowing green-gold aura
   if (flags.healing) {
     ctx.save();
+    const beam = ctx.createLinearGradient(0, -76, 0, 16);
+    beam.addColorStop(0, 'rgba(74, 222, 128, 0)');
+    beam.addColorStop(0.55, 'rgba(74, 222, 128, 0.28)');
+    beam.addColorStop(1, 'rgba(254, 240, 138, 0.36)');
+    ctx.fillStyle = beam;
+    ctx.fillRect(-20, -76, 40, 92);
     ctx.strokeStyle = '#4ade80';
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([5, 5]);
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([6, 4]);
     ctx.beginPath();
-    ctx.arc(0, -8, 28 + Math.sin(animTime * 8) * 3, 0, Math.PI * 2);
+    ctx.ellipse(0, 10, 26 + Math.sin(animTime * 8) * 3, 11, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
@@ -1305,50 +1349,158 @@ export function drawHeroCharacter(
     ctx.restore();
   }
 
-  // Hit recoil flash highlight
+  // Hit recoil flash highlight + impact ring
   if (flags.hitFlash && flags.hitFlash > 0.05) {
     ctx.save();
-    ctx.fillStyle = `rgba(255, 245, 245, ${Math.min(0.65, flags.hitFlash * 0.65)})`;
+    ctx.fillStyle = `rgba(255, 245, 245, ${Math.min(0.68, flags.hitFlash * 0.68)})`;
     ctx.beginPath();
     ctx.arc(0, -10, 22, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
-  }
-
-  // Protective Shield Dome overlay
-  if (flags.shieldActive) {
-    ctx.save();
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.24)';
-    ctx.strokeStyle = '#7dd3fc';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = `rgba(254, 240, 138, ${flags.hitFlash * 0.8})`;
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.arc(0, -12, 32, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.arc(0, -10, 22 + (1 - flags.hitFlash) * 14, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
 
-  // Frozen ice cube encasement (Aketi Frost Freeze!)
+  // Distinct Protective Barriers: Frost Shield (energy dome), Ward (faceted frost), Ice Crown (royal orbiting shards)
+  if (flags.shieldActive) {
+    ctx.save();
+    const isCrown = flags.barrierStyle === 'crown';
+    const isWard = flags.barrierStyle === 'ward';
+    const r = 34 + Math.sin(animTime * 7) * 1.4;
+    const domeGrad = ctx.createRadialGradient(-8, -22, 4, 0, -12, r);
+    domeGrad.addColorStop(0, isCrown ? 'rgba(254, 249, 195, 0.34)' : 'rgba(224, 242, 254, 0.34)');
+    domeGrad.addColorStop(0.65, isWard ? 'rgba(96, 165, 250, 0.22)' : 'rgba(56, 189, 248, 0.2)');
+    domeGrad.addColorStop(1, isCrown ? 'rgba(103, 232, 249, 0.45)' : 'rgba(56, 189, 248, 0.46)');
+    ctx.fillStyle = domeGrad;
+    ctx.strokeStyle = isCrown ? '#fde047' : '#7dd3fc';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    if (isWard) {
+      for (let i = 0; i < 6; i++) {
+        const a = animTime * 0.8 + (i * Math.PI) / 3;
+        const px = Math.cos(a) * r;
+        const py = -12 + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    } else {
+      ctx.arc(0, -12, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+    ctx.stroke();
+
+    // Sweeping specular shield highlight
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    const sweep = animTime * 2.4;
+    ctx.arc(0, -12, r - 4, sweep, sweep + 1.05);
+    ctx.stroke();
+
+    // Orbiting golden-ice crown shards for Princess Frost's Ice Crown
+    if (isCrown) {
+      for (let i = 0; i < 3; i++) {
+        const a = animTime * 3.8 + (i * Math.PI * 2) / 3;
+        const cx = Math.cos(a) * 26;
+        const cy = -44 + Math.sin(a) * 5;
+        ctx.fillStyle = '#fde047';
+        ctx.strokeStyle = '#0369a1';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 6);
+        ctx.lineTo(cx + 4, cy);
+        ctx.lineTo(cx, cy + 5);
+        ctx.lineTo(cx - 4, cy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Slowed frost chill swirls around boots
+  if (flags.slowed && !flags.frozen) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.85)';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.ellipse(0, 10, 22, 9, 0, animTime * 4, animTime * 4 + Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // Faceted 3D glacial ice block encasement (Aketi Frost Freeze!)
   if (flags.frozen) {
     ctx.save();
-    ctx.fillStyle = 'rgba(125, 211, 252, 0.56)';
+    ctx.fillStyle = 'rgba(103, 232, 249, 0.56)';
     ctx.strokeStyle = '#e0f2fe';
     ctx.lineWidth = 2.8;
     ctx.beginPath();
-    ctx.roundRect(-22, -40, 44, 54, 7);
+    ctx.roundRect(-24, -44, 48, 59, 6);
     ctx.fill();
     ctx.stroke();
+    // Diagonal translucent crystal shine planes
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.beginPath();
+    ctx.moveTo(-20, -40);
+    ctx.lineTo(-4, -40);
+    ctx.lineTo(-20, -8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(10, -40);
+    ctx.lineTo(20, -40);
+    ctx.lineTo(-6, 10);
+    ctx.lineTo(-16, 10);
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
   }
 
-  // Devil's Curse mark (Kweku Bonsam!)
+  // Crackling electric stun halo (Lightning Strike!)
+  if (flags.stunned) {
+    ctx.save();
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const a = animTime * 11 + (i * Math.PI * 2) / 3;
+      const sx = Math.cos(a) * 20;
+      const sy = -38 + Math.sin(a) * 7;
+      ctx.beginPath();
+      ctx.moveTo(sx - 5, sy);
+      ctx.lineTo(sx, sy - 6);
+      ctx.lineTo(sx + 2, sy + 2);
+      ctx.lineTo(sx + 7, sy - 4);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Devil's Curse rotating crimson arcane ring (Kweku Bonsam!)
   if (flags.cursed) {
     ctx.save();
     ctx.strokeStyle = '#ef4444';
     ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.arc(0, -12, 27 + Math.sin(animTime * 10) * 2, 0, Math.PI * 2);
+    const cr = 28 + Math.sin(animTime * 10) * 2;
+    ctx.arc(0, -12, cr, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.fillStyle = '#fca5a5';
+    for (let i = 0; i < 3; i++) {
+      const a = -animTime * 4.5 + (i * Math.PI * 2) / 3;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * cr, -12 + Math.sin(a) * cr, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 

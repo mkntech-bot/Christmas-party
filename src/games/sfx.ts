@@ -241,4 +241,52 @@ export const sfx = {
   back: () => {
     if (canPlay('back', 80)) playTone(360, 0.08, 'triangle', 0.04, 240);
   },
+  windGust: () => {
+    if (!canPlay('windGust', 180)) return;
+    playTone(320, 0.24, 'sine', 0.06, 680);
+    setTimeout(() => playTone(540, 0.22, 'triangle', 0.045, 220), 60);
+  },
+  crystalBurst: () => {
+    if (!canPlay('crystalBurst', 180)) return;
+    playTone(980, 0.14, 'triangle', 0.08, 1480);
+    setTimeout(() => playTone(680, 0.2, 'sawtooth', 0.06, 190), 40);
+    setTimeout(() => playTone(1320, 0.18, 'sine', 0.055, 860), 90);
+  },
+  quake: () => {
+    if (!canPlay('quake', 220)) return;
+    playTone(135, 0.28, 'sawtooth', 0.1, 46);
+    setTimeout(() => playTone(92, 0.22, 'square', 0.06, 42), 55);
+  },
+  heal: () => {
+    if (!canPlay('heal', 220)) return;
+    [523, 659, 784].forEach((f, i) =>
+      setTimeout(() => playTone(f, 0.2, 'sine', 0.055, f * 1.12), i * 55)
+    );
+  },
+  freeze: () => {
+    if (!canPlay('freeze', 160)) return;
+    playTone(1420, 0.12, 'triangle', 0.065, 920);
+    setTimeout(() => playTone(1160, 0.16, 'sine', 0.055, 620), 45);
+  },
+  shieldUp: () => {
+    if (!canPlay('shieldUp', 180)) return;
+    playTone(420, 0.16, 'sine', 0.07, 840);
+    setTimeout(() => playTone(960, 0.2, 'triangle', 0.05, 1180), 65);
+  },
+  fireStorm: () => {
+    if (!canPlay('fireStorm', 220)) return;
+    playTone(220, 0.28, 'sawtooth', 0.08, 95);
+    setTimeout(() => playTone(480, 0.2, 'triangle', 0.055, 160), 50);
+  },
+  curse: () => {
+    if (!canPlay('curse', 200)) return;
+    playTone(440, 0.24, 'sawtooth', 0.055, 155);
+    setTimeout(() => playTone(310, 0.2, 'triangle', 0.05, 110), 70);
+  },
+  trap: () => {
+    if (canPlay('trap', 140)) playTone(620, 0.09, 'square', 0.045, 240);
+  },
+  speedTrail: () => {
+    if (canPlay('speedTrail', 160)) playTone(680, 0.16, 'sine', 0.045, 1080);
+  },
 };

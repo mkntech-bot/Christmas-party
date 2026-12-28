@@ -64,6 +64,13 @@ import {
 } from '../../shared/snowballCharacters.ts';
 import { CharacterPreview } from '../components/CharacterPreview.tsx';
 import { drawHeroCharacter } from './snowballCharacterDraw.ts';
+import {
+  createVfxManager,
+  drawBladeWingsFloorRing,
+  drawSpecialProjectile,
+  drawUpgradedLightningBolt,
+  drawUpgradedZone,
+} from './snowballVfx.ts';
 import { isSfxMuted, setSfxMuted, sfx } from './sfx.ts';
 import { useGameInput, useIsTouchDevice } from '../hooks/useGameInput.ts';
 import { useLandscapeLock } from '../hooks/useLandscapeLock.ts';
@@ -100,18 +107,6 @@ interface SnowballFightArenaProps {
   onBackToLobby?: () => void;
   onLeaveGame?: () => void;
   onExit: () => void;
-}
-
-interface PuffParticle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  life: number;
-  maxLife: number;
-  radius: number;
-  color: string;
-  outline: string;
 }
 
 interface SlashArc {
@@ -657,7 +652,7 @@ export function SnowballFightArena({
     const BLOCK_HEIGHT = 48;
     const ISLAND_DEPTH = 92;
 
-    const particles: PuffParticle[] = [];
+    const vfx = createVfxManager();
     const slashes: SlashArc[] = [];
     const clouds: CloudProp[] = [
       { x: -160, y: 80, scale: 1.25, speed: 12 },
@@ -734,9 +729,21 @@ export function SnowballFightArena({
     const cursedUntil = new Map<string, number>();
     const slowedUntil = new Map<string, number>();
     const throwAnimMap = new Map<string, number>();
+    const castAnimMap = new Map<string, number>();
     const hitFlashMap = new Map<string, number>();
     const prevHpMap = new Map<string, number>();
     const botMemoryMap = new Map<string, BotAiMemory>();
+    let localBarrierStyle: 'shield' | 'ward' | 'crown' = 'ward';
+    const seenBoltIds = new Set<number>();
+    const prevPlayerPosMap = new Map<string, { x: number; y: number }>();
+    const prevOnlineEffectsMap = new Map<
+      string,
+      { shield: boolean; ward: boolean; frozen: boolean; wings: boolean }
+    >();
+    const prevFrozenSet = new Set<string>();
+    let trailTimer = 0;
+    let healSparkleTimer = 0;
+    let wingFeatherTimer = 0;
 
     const localPlayers: SnowballPlayerState[] = [
       {
@@ -826,22 +833,13 @@ export function SnowballFightArena({
     const facingAngleMap = new Map<string, number>();
     let frameDt = 0.016;
 
-    const spawnPuffs = (x: number, y: number, kind: 'snow' | 'cocoa', count = 9) => {
-      for (let i = 0; i < count; i++) {
-        const a = Math.random() * Math.PI * 2;
-        const spd = 45 + Math.random() * 145;
-        particles.push({
-          x,
-          y,
-          vx: Math.cos(a) * spd,
-          vy: Math.sin(a) * spd - 20,
-          life: 0.38 + Math.random() * 0.28,
-          maxLife: 0.62,
-          radius: 8 + Math.random() * 9,
-          color: kind === 'snow' ? '#FFFFFF' : '#7D4B2A',
-          outline: kind === 'snow' ? '#8AC8F5' : '#432512',
-        });
-      }
+    const spawnPuffs = (
+      x: number,
+      y: number,
+      kind: 'snow' | 'cocoa' | 'fire' | 'ice' | 'heal' | 'violet',
+      count = 9
+    ) => {
+      vfx.spawnPuffs(x, y, kind, count);
     };
 
     const drawCloud = (cx: number, cy: number, s: number) => {
@@ -1214,6 +1212,18 @@ export function SnowballFightArena({
       ctx.fill();
       ctx.restore();
 
+      const hasBladeWings = isOnline ? Boolean(p.effects?.wingsActive) : isMe && wingsActiveMs > 0;
+      if (hasBladeWings && p.alive) {
+        drawBladeWingsFloorRing(
+          ctx,
+          (wx, wy, wz = 0) => projectWorldToScreen(wx, wy, wz, cam, viewW, viewH),
+          p.x,
+          p.y,
+          cam.zoom,
+          animTime
+        );
+      }
+
       // Directional chevron indicator projected onto the angled world floor plane for local player:
       // follows movement facing when unlocked & unaimed, and tracks aim/lock direction when aiming or locked!
       if (isMe) {
@@ -1292,18 +1302,27 @@ export function SnowballFightArena({
       // Render every real player with their own distinct hero design & synced effect flags!
       if (heroDef) {
         const throwAnim = throwAnimMap.get(p.uid) ?? 0;
+        const castAnim = castAnimMap.get(p.uid) ?? 0;
         const hitFlash = hitFlashMap.get(p.uid) ?? 0;
         const visualFlags = isOnline
           ? {
               shieldActive: Boolean(p.effects?.shieldActive || p.effects?.wardActive),
+              barrierStyle: (p.effects?.shieldActive
+                ? 'shield'
+                : p.characterId === 'princess-frost' || p.characterId === 'aketi' || p.characterId === 'adepa-baby'
+                  ? 'crown'
+                  : 'ward') as 'shield' | 'ward' | 'crown',
               blazing: Boolean(p.effects?.blazing),
               wingsActive: Boolean(p.effects?.wingsActive),
+              skipFloorBlades: true,
               healing: Boolean(p.effects?.healing),
               dashing: Boolean(p.effects?.dashing),
               frozen: Boolean(p.effects?.frozen),
               cursed: Boolean(p.effects?.cursed),
               slowed: Boolean(p.effects?.slowed),
+              stunned: Boolean(p.effects?.stunned),
               throwAnim,
+              castAnim,
               hitFlash,
               defeated: !p.alive,
               abilityActive: Boolean(
@@ -1313,8 +1332,13 @@ export function SnowballFightArena({
           : isMe
             ? {
                 shieldActive: shieldActiveMs > 0 || damageWardMs > 0,
+                barrierStyle: (shieldActiveMs > 0 ? 'shield' : localBarrierStyle) as
+                  | 'shield'
+                  | 'ward'
+                  | 'crown',
                 blazing: blazingAuraMs > 0,
                 wingsActive: wingsActiveMs > 0,
+                skipFloorBlades: true,
                 healing: healingSnowMs > 0,
                 dashing:
                   dashActiveMs > 0 ||
@@ -1324,17 +1348,30 @@ export function SnowballFightArena({
                   homingDashMs > 0,
                 frozen: (frozenUntil.get(p.uid) ?? 0) > animTime,
                 cursed: (cursedUntil.get(p.uid) ?? 0) > animTime,
+                slowed: (slowedUntil.get(p.uid) ?? 0) > animTime,
+                stunned: (stunnedUntil.get(p.uid) ?? 0) > animTime,
                 throwAnim,
+                castAnim,
                 hitFlash,
                 defeated: !p.alive,
                 victory: phase === 'finished' && winnerLabel !== null && winnerLabel.includes(p.displayName),
                 abilityActive:
-                  wingsActiveMs > 0 || blazingAuraMs > 0 || healingSnowMs > 0 || dashActiveMs > 0 || crushActiveMs > 0,
+                  wingsActiveMs > 0 ||
+                  blazingAuraMs > 0 ||
+                  healingSnowMs > 0 ||
+                  dashActiveMs > 0 ||
+                  crushActiveMs > 0 ||
+                  fireDashMs > 0 ||
+                  slideActiveMs > 0 ||
+                  homingDashMs > 0,
               }
             : {
                 frozen: (frozenUntil.get(p.uid) ?? 0) > animTime,
                 cursed: (cursedUntil.get(p.uid) ?? 0) > animTime,
+                slowed: (slowedUntil.get(p.uid) ?? 0) > animTime,
+                stunned: (stunnedUntil.get(p.uid) ?? 0) > animTime,
                 throwAnim,
+                castAnim,
                 hitFlash,
                 defeated: !p.alive,
               };
@@ -1348,13 +1385,6 @@ export function SnowballFightArena({
           visualFlags,
           facingAngle
         );
-        if (isOnline && p.effects?.stunned) {
-          ctx.strokeStyle = '#facc15';
-          ctx.lineWidth = 2.8;
-          ctx.beginPath();
-          ctx.arc(0, -18, 22 + Math.sin(animTime * 16) * 2, 0, Math.PI * 2);
-          ctx.stroke();
-        }
       } else {
         // Cute stubby feet (offline practice bots)
         const stride = speedEst > 0.4 ? Math.sin(animTime * 15) * 5 : 0;
@@ -2039,22 +2069,11 @@ export function SnowballFightArena({
 
       // 4.5 Active ability zones projected flat onto the angled floor plane
       for (const z of activeZones) {
-        const t = Math.max(0, z.life / Math.max(0.01, z.maxLife));
-        ctx.save();
-        if (z.kind === 'blazing-storm') {
-          drawGroundRing(z.x, z.y, z.r, `rgba(249, 115, 22, ${0.24 * t})`, `rgba(253, 224, 71, ${0.88 * t})`, 4);
-        } else if (z.kind === 'trap') {
-          drawGroundRing(z.x, z.y, z.r, 'rgba(45, 212, 191, 0.25)', '#2dd4bf', 2.6, [6, 5]);
-        } else if (z.kind === 'quake') {
-          drawGroundRing(z.x, z.y, z.r * (1.15 - t * 0.65), null, `rgba(52, 211, 153, ${t})`, 8 * t + 2);
-        } else if (z.kind === 'blast') {
-          const rad = z.r * (1.2 - t * 0.72);
-          drawGroundRing(z.x, z.y, rad, `rgba(251, 113, 133, ${0.32 * t})`, `rgba(254, 240, 138, ${0.95 * t})`, 10 * t + 3);
-        } else {
-          drawGroundRing(z.x, z.y, z.r, `rgba(96, 165, 250, ${0.24 * t})`, `rgba(224, 242, 254, ${0.85 * t})`, 3);
-        }
-        ctx.restore();
+        drawUpgradedZone(ctx, proj, z, renderCam.zoom, animTime);
       }
+
+      // 4.6 Ground shockwaves, trail ribbons & twin portal floor vortices
+      vfx.renderGroundEffects(ctx, proj, renderCam.zoom, animTime);
 
       // Distance-based locked enemy ring (warm gold dashed ellipse projected on angled floor)
       const lockedEnemyUid = targetLockRef.current.lockedUid;
@@ -2075,10 +2094,24 @@ export function SnowballFightArena({
         }
       }
 
-      // Target Lock Reticle during Target Dash
+      // Target Lock Reticle + cyan energy tether during Target Dash
       if (activeHomingTarget) {
         const locked = players.find((pl) => pl.uid === activeHomingTarget && pl.alive);
         if (locked) {
+          if (me && me.alive) {
+            const pFrom = proj(me.x, me.y, 18);
+            const pTo = proj(locked.x, locked.y, 18);
+            ctx.save();
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+            ctx.lineWidth = Math.max(2, 3.2 * renderCam.zoom);
+            ctx.setLineDash([8, 6]);
+            ctx.beginPath();
+            ctx.moveTo(pFrom.sx, pFrom.sy);
+            ctx.lineTo(pTo.sx, pTo.sy);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
+          }
           ctx.save();
           drawGroundRing(
             locked.x,
@@ -2160,100 +2193,7 @@ export function SnowballFightArena({
       for (const b of balls) {
         drawables.push({
           sortY: b.y + 6,
-          draw: () => {
-            const gSh = proj(b.x, b.y, 0);
-            const bp = proj(b.x, b.y, 18);
-            const bs = bp.persp * renderCam.zoom;
-
-            // Ground shadow flat on angled floor
-            ctx.fillStyle = 'rgba(16, 44, 82, 0.26)';
-            ctx.beginPath();
-            ctx.ellipse(
-              gSh.sx,
-              gSh.sy,
-              b.radius * 0.95 * gSh.persp * renderCam.zoom,
-              b.radius * 0.44 * gSh.persp * renderCam.zoom,
-              0,
-              0,
-              Math.PI * 2
-            );
-            ctx.fill();
-
-            if (b.kind === 'blast') {
-              const tailWorld = proj(b.x - b.vx * 0.09, b.y - b.vy * 0.09, 18);
-              const ang = Math.atan2(bp.sy - tailWorld.sy, bp.sx - tailWorld.sx);
-              const tailLen = Math.max(24, Math.hypot(bp.sx - tailWorld.sx, bp.sy - tailWorld.sy));
-              ctx.save();
-              ctx.translate(bp.sx, bp.sy);
-              ctx.rotate(ang);
-              const grad = ctx.createLinearGradient(-tailLen, 0, 12 * bs, 0);
-              grad.addColorStop(0, 'rgba(251, 113, 133, 0)');
-              grad.addColorStop(0.55, 'rgba(251, 113, 133, 0.72)');
-              grad.addColorStop(1, 'rgba(254, 240, 138, 0.95)');
-              ctx.fillStyle = grad;
-              ctx.beginPath();
-              ctx.roundRect(-tailLen, -b.radius * 0.72 * bs, tailLen + 8 * bs, b.radius * 1.44 * bs, b.radius * bs);
-              ctx.fill();
-              ctx.fillStyle = '#fef08a';
-              ctx.strokeStyle = '#e11d48';
-              ctx.lineWidth = Math.max(2, 3 * bs);
-              ctx.beginPath();
-              ctx.arc(0, 0, (b.radius + 2) * bs, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.stroke();
-              ctx.fillStyle = '#ffffff';
-              ctx.beginPath();
-              ctx.arc(2 * bs, -2 * bs, b.radius * 0.45 * bs, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.restore();
-              return;
-            }
-
-            const tr = proj(b.x - b.vx * 0.024, b.y - b.vy * 0.024, 18);
-            if (b.kind === 'inferno') {
-              ctx.fillStyle = 'rgba(249, 115, 22, 0.52)';
-              ctx.beginPath();
-              ctx.arc(tr.sx, tr.sy, b.radius * 1.15 * bs, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.fillStyle = '#f97316';
-              ctx.strokeStyle = '#fef08a';
-              ctx.lineWidth = Math.max(2, 2.8 * bs);
-              ctx.beginPath();
-              ctx.arc(bp.sx, bp.sy, (b.radius + 1.5) * bs, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.stroke();
-              return;
-            }
-
-            if (b.kind === 'freeze') {
-              ctx.fillStyle = 'rgba(34, 211, 238, 0.45)';
-              ctx.beginPath();
-              ctx.arc(tr.sx, tr.sy, b.radius * 1.1 * bs, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.fillStyle = '#67e8f9';
-              ctx.strokeStyle = '#0e7490';
-              ctx.lineWidth = Math.max(2, 2.8 * bs);
-              ctx.beginPath();
-              ctx.arc(bp.sx, bp.sy, (b.radius + 1.5) * bs, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.stroke();
-              return;
-            }
-
-            // Motion trail puff + crisp cartoon snowball
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
-            ctx.beginPath();
-            ctx.arc(tr.sx, tr.sy, b.radius * 0.85 * bs, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.fillStyle = '#FFFFFF';
-            ctx.strokeStyle = '#1E5285';
-            ctx.lineWidth = Math.max(1.8, 2.5 * bs);
-            ctx.beginPath();
-            ctx.arc(bp.sx, bp.sy, (b.radius + 1.5) * bs, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-          },
+          draw: () => drawSpecialProjectile(ctx, proj, b, renderCam.zoom, animTime),
         });
       }
 
@@ -2285,31 +2225,9 @@ export function SnowballFightArena({
       }
       ctx.globalAlpha = 1;
 
-      // 7. True Vertical 3D Sky-to-Ground Lightning Bolts
+      // 7. True Vertical 3D Sky-to-Ground Branching Lightning Bolts
       for (const bolt of activeBolts) {
-        const alpha = Math.max(0, bolt.life / Math.max(0.01, bolt.maxLife));
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        drawGroundRing(bolt.x, bolt.y, 48 * (1.2 - alpha * 0.5), null, '#facc15', 6 * alpha + 2);
-        const total = Math.max(1, bolt.segments.length - 1);
-        const projectedSegs = bolt.segments.map((seg, sIdx) => {
-          const zHeight = (1 - sIdx / total) * 320;
-          return proj(seg.x, bolt.y, zHeight);
-        });
-        ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = 12 * alpha + 3;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        projectedSegs.forEach((ps, sIdx) => {
-          if (sIdx === 0) ctx.moveTo(ps.sx, ps.sy);
-          else ctx.lineTo(ps.sx, ps.sy);
-        });
-        ctx.stroke();
-        ctx.strokeStyle = '#fefce8';
-        ctx.lineWidth = 4.5 * alpha + 1.5;
-        ctx.stroke();
-        ctx.restore();
+        drawUpgradedLightningBolt(ctx, proj, bolt, renderCam.zoom);
       }
 
       if (screenFlash > 0) {
@@ -2319,22 +2237,8 @@ export function SnowballFightArena({
         ctx.restore();
       }
 
-      // 8. Cartoon Puff Cloud Explosions projected in perspective
-      for (const pt of particles) {
-        const alpha = Math.max(0, pt.life / pt.maxLife);
-        const pp = proj(pt.x, pt.y, 12);
-        const ps = pp.persp * renderCam.zoom;
-        ctx.save();
-        ctx.globalAlpha = Math.min(1, alpha * 1.15);
-        ctx.fillStyle = pt.color;
-        ctx.strokeStyle = pt.outline;
-        ctx.lineWidth = Math.max(1.2, 2 * ps);
-        ctx.beginPath();
-        ctx.arc(pp.sx, pp.sy, pt.radius * (0.55 + alpha * 0.55) * ps, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
+      // 8. Upgraded Upper VFX Layer (Crystal spikes, moving Wind Gusts, Portal beams, Muzzle flares, 3D particles)
+      vfx.renderUpperEffects(ctx, proj, renderCam.zoom, animTime);
 
       // 9. Floating Heal / Status Popups (+10 HP, FREEZE!, etc.) in crisp screen space
       for (const pop of popups) {
@@ -2366,14 +2270,10 @@ export function SnowballFightArena({
       if (!isLocallyPaused) {
         animTime += dt;
         shake = Math.max(0, shake - dt * 20);
-        for (let i = particles.length - 1; i >= 0; i--) {
-          particles[i].x += particles[i].vx * dt;
-          particles[i].y += particles[i].vy * dt;
-          particles[i].vx *= 0.94;
-          particles[i].vy *= 0.94;
-          particles[i].life -= dt;
-          if (particles[i].life <= 0) particles.splice(i, 1);
-        }
+        vfx.update(dt, SNOW_OBSTACLES);
+        trailTimer = Math.max(0, trailTimer - dt);
+        healSparkleTimer = Math.max(0, healSparkleTimer - dt);
+        wingFeatherTimer = Math.max(0, wingFeatherTimer - dt);
         for (let i = slashes.length - 1; i >= 0; i--) {
           slashes[i].life -= dt;
           if (slashes[i].life <= 0) slashes.splice(i, 1);
@@ -2386,6 +2286,11 @@ export function SnowballFightArena({
           const next = v - dt * 4.2;
           if (next <= 0) throwAnimMap.delete(k);
           else throwAnimMap.set(k, next);
+        }
+        for (const [k, v] of castAnimMap) {
+          const next = v - dt * 3.1;
+          if (next <= 0) castAnimMap.delete(k);
+          else castAnimMap.set(k, next);
         }
         for (const [k, v] of hitFlashMap) {
           const next = v - dt * 4.8;
@@ -2412,7 +2317,12 @@ export function SnowballFightArena({
           mouseButtonDownRef.current = false;
           explicitAimActiveRef.current = false;
           popups.length = 0;
-          particles.length = 0;
+          vfx.reset();
+          seenBoltIds.clear();
+          prevPlayerPosMap.clear();
+          prevOnlineEffectsMap.clear();
+          castAnimMap.clear();
+          prevHpMap.clear();
           slashes.length = 0;
           emotesRef.current = [];
           rewardedMatchRef.current = false;
@@ -2431,7 +2341,7 @@ export function SnowballFightArena({
           if (popups[i].life <= 0) popups.splice(i, 1);
         }
 
-        // Consume server-synced FX events once each
+        // Consume server-synced FX events once each & trigger signature local cosmetic VFX
         if (snap?.events) {
           for (const ev of snap.events) {
             if (seenEventIdsRef.current.has(ev.id)) continue;
@@ -2445,45 +2355,192 @@ export function SnowballFightArena({
             }
             if (ev.flash) screenFlash = 1;
             if (ev.shake) shake = Math.max(shake, ev.shake);
-            if (ev.sfx === 'throw') sfx.throwBall();
+
+            const txt = ev.text ?? '';
+            const nearestCaster = snap.players
+              ? [...snap.players].sort((a, b) => Math.hypot(a.x - ev.x, a.y - ev.y) - Math.hypot(b.x - ev.x, b.y - ev.y))[0]
+              : undefined;
+            const casterDist = nearestCaster ? Math.hypot(nearestCaster.x - ev.x, nearestCaster.y - ev.y) : 999;
+            const casterAngle = nearestCaster ? nearestCaster.aimAngle : aimAngle;
+
+            if (txt === 'BURST!') {
+              vfx.spawnBurst('crystal-burst', ev.x, ev.y + 42, 130, '#818cf8', '#e0f2fe', 0.62);
+              sfx.crystalBurst();
+              if (nearestCaster && casterDist < 90) castAnimMap.set(nearestCaster.uid, 1);
+            } else if (txt === 'STORM!' || txt === 'BLIZZ!') {
+              vfx.spawnWindGust(
+                ev.x,
+                ev.y + 42,
+                casterAngle,
+                txt === 'BLIZZ!' ? 'blizzard' : 'snowstorm'
+              );
+              sfx.windGust();
+              if (nearestCaster && casterDist < 90) castAnimMap.set(nearestCaster.uid, 1);
+            } else if (txt === 'TRAP!') {
+              sfx.trap();
+              vfx.spawnPuffs(ev.x, ev.y + 42, 'ice', 6);
+              if (nearestCaster && casterDist < 90) castAnimMap.set(nearestCaster.uid, 1);
+            } else if (txt === 'QUAKE!') {
+              vfx.spawnBurst('quake', ev.x, ev.y + 44, 145, '#34d399', '#d1fae5', 0.56);
+              sfx.quake();
+              if (nearestCaster && casterDist < 90) castAnimMap.set(nearestCaster.uid, 1);
+            } else if (txt === 'BLADE WINGS!' || txt === 'WINGS!') {
+              vfx.spawnBurst('impact-ring', ev.x, ev.y + 44, 72, '#7dd3fc', '#ffffff', 0.36);
+              sfx.blade();
+              if (nearestCaster && casterDist < 90) castAnimMap.set(nearestCaster.uid, 1);
+            } else if (txt === 'PROTECT!' || txt === 'SHIELD!') {
+              vfx.spawnBurst('shield-pop', ev.x, ev.y + 44, 48, '#67e8f9', '#e0f2fe', 0.34);
+              sfx.shieldUp();
+              if (nearestCaster && casterDist < 90) castAnimMap.set(nearestCaster.uid, 1);
+            } else if (txt === 'HEALING!') {
+              vfx.spawnBurst('heal-wave', ev.x, ev.y + 44, 58, '#4ade80', '#fef08a', 0.45);
+              sfx.heal();
+              if (nearestCaster && casterDist < 90) castAnimMap.set(nearestCaster.uid, 1);
+            } else if (txt === 'CURSED!') {
+              vfx.spawnBurst('curse-slam', ev.x, ev.y + 36, 48, '#ef4444', '#fca5a5', 0.42);
+              sfx.curse();
+            } else if (txt === 'BLAZE!') {
+              vfx.spawnBurst('inferno', ev.x, ev.y + 46, 150, '#fb923c', '#fef08a', 0.58);
+              sfx.fireStorm();
+              if (nearestCaster && casterDist < 90) castAnimMap.set(nearestCaster.uid, 1);
+            } else if (txt === 'BOOM!') {
+              vfx.spawnBurst('inferno', ev.x, ev.y + 40, 82, '#f97316', '#fef08a', 0.48);
+              sfx.fireStorm();
+            } else if (txt === 'BLAST!' || txt.startsWith('BLAST! -')) {
+              const isCast = ev.sfx === 'blast' && !txt.includes('-38');
+              vfx.spawnBurst('blast', ev.x, ev.y + 42, txt.includes('-38') ? 105 : isCast ? 58 : 72, '#fb7185', '#fef08a', 0.5);
+              if (ev.sfx === 'blast' || txt.includes('-38')) sfx.blast();
+              if (isCast && nearestCaster && casterDist < 90) {
+                castAnimMap.set(nearestCaster.uid, 1);
+                vfx.spawnMuzzleFlash(
+                  ev.x + Math.cos(casterAngle) * 24,
+                  ev.y + 44 + Math.sin(casterAngle) * 24,
+                  casterAngle,
+                  '#fef08a',
+                  1.45
+                );
+              }
+            } else if (txt === 'FREEZE!') {
+              vfx.spawnMuzzleFlash(ev.x, ev.y + 44, casterAngle, '#67e8f9', 1.25);
+              sfx.freeze();
+              if (nearestCaster && casterDist < 90) castAnimMap.set(nearestCaster.uid, 1);
+            } else if (txt === 'FROZEN 3s!') {
+              vfx.spawnBurst('shield-pop', ev.x, ev.y + 40, 44, '#22d3ee', '#e0f2fe', 0.38);
+              sfx.freeze();
+            } else if (txt === 'PORTAL!') {
+              const isDark = nearestCaster?.characterId === 'kweku-bonsam';
+              vfx.spawnPortalRift(ev.x, ev.y + 42, isDark, true);
+              sfx.portal();
+              if (nearestCaster && casterDist < 90) castAnimMap.set(nearestCaster.uid, 1);
+            } else if (txt === 'CLONE!') {
+              vfx.spawnPuffs(ev.x, ev.y + 44, 'violet', 9);
+              sfx.portal();
+              if (nearestCaster && casterDist < 90) castAnimMap.set(nearestCaster.uid, 1);
+            } else if (txt === 'SLIDE!' || txt === 'F-DASH!' || txt === 'DASH!' || txt === 'CRUSH!' || txt === 'LOCK ON!') {
+              sfx.dash();
+              sfx.speedTrail();
+              vfx.spawnMuzzleFlash(ev.x, ev.y + 40, casterAngle, txt === 'F-DASH!' ? '#fde047' : '#bae6fd', 1.1);
+              if (nearestCaster && casterDist < 90) castAnimMap.set(nearestCaster.uid, 1);
+            } else if (ev.sfx === 'throw') sfx.throwBall();
             else if (ev.sfx === 'hit') {
               sfx.hit();
-              spawnPuffs(ev.x, ev.y, 'snow', 7);
+              vfx.spawnImpactSparks(ev.x, ev.y + 34, '#e0f2fe', '#0284c7', 5, 160);
+              spawnPuffs(ev.x, ev.y + 34, 'snow', 5);
             } else if (ev.sfx === 'ko') {
               sfx.ko();
-              spawnPuffs(ev.x, ev.y, 'cocoa', 11);
+              spawnPuffs(ev.x, ev.y + 46, 'cocoa', 11);
             } else if (ev.sfx === 'portal') {
               sfx.portal();
-              spawnPuffs(ev.x, ev.y, 'snow', 9);
+              spawnPuffs(ev.x, ev.y + 40, 'violet', 8);
             } else if (ev.sfx === 'lightning') {
               sfx.lightning();
-              spawnPuffs(ev.x, ev.y, 'cocoa', 9);
             } else if (ev.sfx === 'dash') sfx.dash();
             else if (ev.sfx === 'blast') {
               sfx.blast();
-              spawnPuffs(ev.x, ev.y, 'cocoa', 12);
+              vfx.spawnBurst('blast', ev.x, ev.y + 40, 86, '#fb7185', '#fef08a', 0.46);
             } else if (ev.sfx === 'bell') sfx.bell();
             else if (ev.sfx === 'flip') sfx.flip();
             else if (ev.sfx === 'win') sfx.win();
             else if (ev.sfx === 'reload') sfx.reload();
-            else if (ev.sfx === 'blade') sfx.blade();
-            else if (ev.sfx === 'shield_break') {
+            else if (ev.sfx === 'blade') {
+              sfx.blade();
+              vfx.spawnImpactSparks(ev.x, ev.y + 34, '#e0f2fe', '#0284c7', 6, 175);
+            } else if (ev.sfx === 'shield_break') {
               sfx.shieldBreak();
-              spawnPuffs(ev.x, ev.y, 'snow', 10);
+              vfx.spawnIceShatter(ev.x, ev.y + 38);
             }
+
             if (ev.shieldConsumed && ev.shieldConsumed.uid === onlineUid) {
               onShieldConsumedRef.current?.(ev.shieldConsumed.remaining);
             }
           }
         }
 
+        // Observe server-authoritative bolt spawns & player state transitions for zero-WS-cost VFX
+        if (snap?.lightningBolts) {
+          for (const bolt of snap.lightningBolts) {
+            if (!seenBoltIds.has(bolt.id)) {
+              seenBoltIds.add(bolt.id);
+              if (seenBoltIds.size > 100) {
+                const first = seenBoltIds.values().next().value;
+                if (typeof first === 'number') seenBoltIds.delete(first);
+              }
+              vfx.spawnBurst('lightning-impact', bolt.x, bolt.y, 64, '#facc15', '#fefce8', 0.42);
+            }
+          }
+        }
+
         if (snap?.players) {
+          const emitTrail = trailTimer <= 0;
+          const emitHeal = healSparkleTimer <= 0;
+          const emitFeather = wingFeatherTimer <= 0;
+          if (emitTrail) trailTimer = 0.06;
+          if (emitHeal) healSparkleTimer = 0.14;
+          if (emitFeather) wingFeatherTimer = 0.09;
+
           for (const pl of snap.players) {
             const prevHp = prevHpMap.get(pl.uid);
             if (typeof prevHp === 'number' && pl.hp < prevHp) {
               hitFlashMap.set(pl.uid, 1);
             }
             prevHpMap.set(pl.uid, pl.hp);
+
+            // Detect instant teleport jump for portal departure rift
+            const prevPos = prevPlayerPosMap.get(pl.uid);
+            if (prevPos && pl.alive && Math.hypot(pl.x - prevPos.x, pl.y - prevPos.y) > 95) {
+              vfx.spawnPortalRift(prevPos.x, prevPos.y, pl.characterId === 'kweku-bonsam', false);
+            }
+            prevPlayerPosMap.set(pl.uid, { x: pl.x, y: pl.y });
+
+            const eff = {
+              shield: Boolean(pl.effects?.shieldActive),
+              ward: Boolean(pl.effects?.wardActive),
+              frozen: Boolean(pl.effects?.frozen),
+              wings: Boolean(pl.effects?.wingsActive),
+            };
+            const prevEff = prevOnlineEffectsMap.get(pl.uid);
+            if (prevEff) {
+              if ((prevEff.ward && !eff.ward) || (prevEff.frozen && !eff.frozen)) {
+                vfx.spawnIceShatter(pl.x, pl.y);
+              }
+            }
+            prevOnlineEffectsMap.set(pl.uid, eff);
+
+            if (!pl.alive) continue;
+            if (emitHeal && pl.effects?.healing) vfx.spawnHealSparkle(pl.x, pl.y);
+            if (emitFeather && pl.effects?.wingsActive) vfx.spawnWingFeather(pl.x, pl.y);
+            if (emitTrail && pl.effects?.dashing) {
+              const tKind = pl.effects.blazing
+                ? 'fire'
+                : pl.characterId === 'girly-bee'
+                  ? 'bee'
+                  : pl.characterId === 'aketi'
+                    ? 'crush'
+                    : pl.characterId === 'eva' || pl.characterId === 'sandy'
+                      ? 'ice'
+                      : 'rush';
+              vfx.spawnTrailPoint(pl.x, pl.y, tKind, tKind === 'ice' ? 13 : 10);
+            }
           }
         }
 
@@ -2646,7 +2703,7 @@ export function SnowballFightArena({
           shieldActiveMs = Math.max(0, shieldActiveMs - dt * 1000);
           if (prevShieldActiveMs > 0 && shieldActiveMs === 0) {
             sfx.shieldBreak();
-            spawnPuffs(me.x, me.y, 'snow', 10);
+            vfx.spawnIceShatter(me.x, me.y);
           }
           wingsActiveMs = Math.max(0, wingsActiveMs - dt * 1000);
           if (wingsActiveMs > 0 && me.alive) {
@@ -2669,7 +2726,8 @@ export function SnowballFightArena({
                   );
                   foe.x = next.x;
                   foe.y = next.y;
-                  spawnPuffs(foe.x, foe.y, 'snow', 6);
+                  vfx.spawnImpactSparks(foe.x, foe.y, '#e0f2fe', '#0284c7', 7, 195);
+                  spawnPuffs(foe.x, foe.y, 'ice', 4);
                   popups.push({ x: foe.x, y: foe.y - 36, text: `BLADE -${BLADE_WINGS_DAMAGE}`, color: '#7dd3fc', life: 0.7 });
                   sfx.blade();
                   me.score += 6;
@@ -2731,6 +2789,14 @@ export function SnowballFightArena({
             if (next.timer <= 0) {
               barrageQueue.shift();
               sfx.throwBall();
+              throwAnimMap.set(me.uid, 0.85);
+              vfx.spawnMuzzleFlash(
+                me.x + Math.cos(next.angle) * (PLAYER_R + 12),
+                me.y + Math.sin(next.angle) * (PLAYER_R + 12),
+                next.angle,
+                '#e0f2fe',
+                1.05
+              );
               localBalls.push({
                 id: nextBallId++,
                 ownerUid: me.uid,
@@ -2753,9 +2819,11 @@ export function SnowballFightArena({
               localShieldCount -= 1;
               shieldActiveMs = shieldDef.durationMs;
               shieldCdMs = shieldDef.cooldownMs;
+              castAnimMap.set(me.uid, 1);
+              vfx.spawnBurst('shield-pop', me.x, me.y, 48, '#7dd3fc', '#ffffff', 0.36);
               onShieldConsumedRef.current?.(localShieldCount);
               popups.push({ x: me.x, y: me.y - 44, text: `SHIELD x${localShieldCount}`, color: '#7dd3fc', life: 0.9 });
-              sfx.bell();
+              sfx.shieldUp();
             } else if (localShieldCount <= 0) {
               sfx.back();
             }
@@ -2784,11 +2852,13 @@ export function SnowballFightArena({
             if (!ab || ab.configurable || abilityCdMs[idx] > 0 || !me.alive) return;
             abilityCdMs[idx] = ab.cooldownMs;
             const aim = me.aimAngle;
-            sfx.portal();
+            castAnimMap.set(me.uid, 1);
 
             switch (ab.id) {
               case 'frost-wings':
                 wingsActiveMs = ab.durationMs ?? 3200;
+                sfx.blade();
+                vfx.spawnBurst('impact-ring', me.x, me.y, BLADE_WINGS_RADIUS, '#7dd3fc', '#e0f2fe', 0.36);
                 popups.push({ x: me.x, y: me.y - 44, text: 'WINGS!', color: '#7dd3fc', life: 0.8 });
                 break;
               case 'crystal-burst':
@@ -2805,30 +2875,64 @@ export function SnowballFightArena({
                   maxLife: (ab.durationMs ?? 3600) / 1000,
                 });
                 if (ab.id === 'crystal-burst') {
+                  sfx.crystalBurst();
+                  shake = Math.max(shake, 11);
+                  screenFlash = 0.7;
+                  vfx.spawnBurst('crystal-burst', me.x, me.y, 130, '#818cf8', '#e0f2fe', 0.62);
                   for (const foe of localPlayers.slice(1)) {
                     if (isHostileFoe(foe) && Math.hypot(foe.x - me.x, foe.y - me.y) <= 130) {
                       slowedUntil.set(foe.uid, animTime + 3.2);
                       foe.hp = Math.max(0, foe.hp - 18);
+                      hitFlashMap.set(foe.uid, 1);
                       popups.push({ x: foe.x, y: foe.y - 34, text: 'SLOW!', color: '#a5b4fc', life: 0.8 });
                       applyKoIfDead(foe, me);
                     }
                   }
+                } else if (ab.id === 'snowstorm' || ab.id === 'blizzard') {
+                  sfx.windGust();
+                  shake = Math.max(shake, ab.id === 'blizzard' ? 6 : 4.5);
+                  vfx.spawnWindGust(me.x, me.y, aim, ab.id === 'blizzard' ? 'blizzard' : 'snowstorm');
+                } else {
+                  sfx.trap();
+                  vfx.spawnPuffs(me.x, me.y, 'ice', 7);
                 }
                 break;
               case 'ice-crown':
               case 'frost-shield':
               case 'ice-shield':
                 damageWardMs = ab.durationMs ?? 3800;
+                localBarrierStyle =
+                  ab.id === 'ice-crown' ? 'crown' : ab.id === 'ice-shield' ? 'shield' : 'ward';
+                sfx.shieldUp();
+                vfx.spawnBurst(
+                  'shield-pop',
+                  me.x,
+                  me.y,
+                  48,
+                  ab.id === 'ice-crown' ? '#fde047' : '#67e8f9',
+                  '#ffffff',
+                  0.36
+                );
                 popups.push({ x: me.x, y: me.y - 44, text: 'PROTECT!', color: '#67e8f9', life: 0.8 });
                 break;
               case 'bee-dash':
+                sfx.dash();
+                sfx.speedTrail();
                 dashActiveMs = ab.durationMs ?? 360;
                 dashDir =
                   Math.hypot(input.moveX, input.moveY) > 0.15
                     ? { x: input.moveX, y: input.moveY }
                     : { x: Math.cos(aim), y: Math.sin(aim) };
+                vfx.spawnMuzzleFlash(me.x, me.y, Math.atan2(dashDir.y, dashDir.x), '#fde047', 1.25);
                 break;
               case 'triple-snowball':
+                vfx.spawnMuzzleFlash(
+                  me.x + Math.cos(aim) * (PLAYER_R + 10),
+                  me.y + Math.sin(aim) * (PLAYER_R + 10),
+                  aim,
+                  '#ffffff',
+                  1.25
+                );
                 [-0.26, 0, 0.26].forEach((offset) => {
                   const a = aim + offset;
                   localBalls.push({
@@ -2848,7 +2952,9 @@ export function SnowballFightArena({
                 break;
               case 'snowquake':
                 zones.push({ x: me.x, y: me.y, r: 145, kind: 'quake', ownerUid: me.uid, life: 0.55, maxLife: 0.55 });
-                shake = 10;
+                vfx.spawnBurst('quake', me.x, me.y, 145, '#34d399', '#d1fae5', 0.56);
+                sfx.quake();
+                shake = 12;
                 for (const foe of localPlayers.slice(1)) {
                   const d = Math.hypot(foe.x - me.x, foe.y - me.y);
                   if (isHostileFoe(foe) && d <= 155) {
@@ -2863,21 +2969,31 @@ export function SnowballFightArena({
                     foe.x = next.x;
                     foe.y = next.y;
                     foe.hp = Math.max(0, foe.hp - 20);
+                    hitFlashMap.set(foe.uid, 1);
                     applyKoIfDead(foe, me);
                   }
                 }
                 break;
               case 'ice-barrage':
+                sfx.windGust();
                 for (let k = 0; k < 4; k++) {
                   barrageQueue.push({ timer: k * 0.12, angle: aim + (k - 1.5) * 0.05, speedMul: 1.08 });
                 }
                 break;
               case 'double-strike':
+                sfx.throwBall();
                 barrageQueue.push({ timer: 0, angle: aim, speedMul: 1.15 });
                 barrageQueue.push({ timer: 0.14, angle: aim, speedMul: 1.15 });
                 break;
               case 'frost-freeze':
-                sfx.throwBall();
+                sfx.freeze();
+                vfx.spawnMuzzleFlash(
+                  me.x + Math.cos(aim) * (PLAYER_R + 12),
+                  me.y + Math.sin(aim) * (PLAYER_R + 12),
+                  aim,
+                  '#67e8f9',
+                  1.3
+                );
                 localBalls.push({
                   id: nextBallId++,
                   ownerUid: me.uid,
@@ -2893,11 +3009,14 @@ export function SnowballFightArena({
                 popups.push({ x: me.x, y: me.y - 44, text: 'FREEZE!', color: '#22d3ee', life: 0.85 });
                 break;
               case 'speed-crush':
+                sfx.dash();
+                sfx.speedTrail();
                 crushActiveMs = ab.durationMs ?? 1100;
                 crushDir =
                   Math.hypot(input.moveX, input.moveY) > 0.15
                     ? { x: input.moveX, y: input.moveY }
                     : { x: Math.cos(aim), y: Math.sin(aim) };
+                vfx.spawnMuzzleFlash(me.x, me.y, Math.atan2(crushDir.y, crushDir.x), '#fb923c', 1.3);
                 break;
               case 'portal-blast':
               case 'dark-portal': {
@@ -2906,10 +3025,14 @@ export function SnowballFightArena({
                 const safePortal = resolveSafePosition(rawTx, rawTy, PLAYER_R);
                 const tx = safePortal.x;
                 const ty = safePortal.y;
-                spawnPuffs(me.x, me.y, 'snow', 10);
+                const isDark = ab.id === 'dark-portal';
+                sfx.portal();
+                shake = Math.max(shake, 8);
+                vfx.spawnPortalRift(me.x, me.y, isDark, false);
                 me.x = tx;
                 me.y = ty;
-                spawnPuffs(tx, ty, 'cocoa', 12);
+                vfx.spawnPortalRift(tx, ty, isDark, true);
+                vfx.spawnBurst(isDark ? 'curse-slam' : 'blast', tx, ty, 110, isDark ? '#9333ea' : '#c084fc', '#f5d0fe', 0.48);
                 zones.push({
                   x: tx,
                   y: ty,
@@ -2932,6 +3055,7 @@ export function SnowballFightArena({
                     foe.x = next.x;
                     foe.y = next.y;
                     foe.hp = Math.max(0, foe.hp - (ab.id === 'portal-blast' ? 28 : 16));
+                    hitFlashMap.set(foe.uid, 1);
                     popups.push({ x: foe.x, y: foe.y - 36, text: 'BLAST!', color: '#c084fc', life: 0.85 });
                     applyKoIfDead(foe, me);
                   }
@@ -2939,34 +3063,45 @@ export function SnowballFightArena({
                 break;
               }
               case 'snow-clone':
+                sfx.portal();
                 decoyClone = { x: me.x, y: me.y, life: (ab.durationMs ?? 5500) / 1000 };
+                vfx.spawnPuffs(me.x, me.y, 'violet', 10);
                 popups.push({ x: me.x, y: me.y - 44, text: 'CLONE!', color: '#c084fc', life: 0.8 });
                 break;
               case 'ice-slide':
+                sfx.dash();
+                sfx.speedTrail();
                 slideActiveMs = ab.durationMs ?? 900;
                 slideDir =
                   Math.hypot(input.moveX, input.moveY) > 0.15
                     ? { x: input.moveX, y: input.moveY }
                     : { x: Math.cos(aim), y: Math.sin(aim) };
+                vfx.spawnPuffs(me.x, me.y, 'ice', 6);
                 break;
               case 'healing-snow':
+                sfx.heal();
                 healingSnowMs = ab.durationMs ?? 4000;
                 healingTickAccum = 0;
+                vfx.spawnBurst('heal-wave', me.x, me.y, 62, '#4ade80', '#fef08a', 0.48);
                 popups.push({ x: me.x, y: me.y - 44, text: 'HEALING!', color: '#4ade80', life: 0.9 });
                 break;
               case 'devils-curse': {
+                sfx.curse();
                 const target = [...localPlayers.slice(1)]
                   .filter(isHostileFoe)
                   .sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y))[0];
                 if (target) {
                   cursedUntil.set(target.uid, animTime + 4.2);
+                  vfx.spawnBurst('curse-slam', target.x, target.y, 52, '#ef4444', '#fca5a5', 0.45);
                   popups.push({ x: target.x, y: target.y - 36, text: 'CURSED!', color: '#ef4444', life: 0.95 });
                 }
                 break;
               }
               case 'blazing-storm':
+                sfx.fireStorm();
                 blazingAuraMs = ab.durationMs ?? 2800;
                 shake = 12;
+                vfx.spawnBurst('inferno', me.x, me.y, 150, '#fb923c', '#fef08a', 0.6);
                 zones.push({ x: me.x, y: me.y, r: 150, kind: 'blazing-storm', ownerUid: me.uid, life: 2.8, maxLife: 2.8 });
                 for (const foe of localPlayers.slice(1)) {
                   if (isHostileFoe(foe) && Math.hypot(foe.x - me.x, foe.y - me.y) <= 155) {
@@ -2981,20 +3116,31 @@ export function SnowballFightArena({
                     foe.x = next.x;
                     foe.y = next.y;
                     foe.hp = Math.max(0, foe.hp - 34);
+                    hitFlashMap.set(foe.uid, 1);
                     popups.push({ x: foe.x, y: foe.y - 36, text: 'BLAZE!', color: '#fb923c', life: 0.9 });
                     applyKoIfDead(foe, me);
                   }
                 }
                 break;
               case 'fire-dash':
+                sfx.fireStorm();
+                sfx.dash();
                 fireDashMs = ab.durationMs ?? 650;
                 fireDashDir =
                   Math.hypot(input.moveX, input.moveY) > 0.15
                     ? { x: input.moveX, y: input.moveY }
                     : { x: Math.cos(aim), y: Math.sin(aim) };
+                vfx.spawnMuzzleFlash(me.x, me.y, Math.atan2(fireDashDir.y, fireDashDir.x), '#fde047', 1.35);
                 break;
               case 'inferno-snowball':
-                sfx.throwBall();
+                sfx.fireStorm();
+                vfx.spawnMuzzleFlash(
+                  me.x + Math.cos(aim) * (PLAYER_R + 12),
+                  me.y + Math.sin(aim) * (PLAYER_R + 12),
+                  aim,
+                  '#fb923c',
+                  1.35
+                );
                 localBalls.push({
                   id: nextBallId++,
                   ownerUid: me.uid,
@@ -3023,12 +3169,13 @@ export function SnowballFightArena({
                   segs.push({ x: tx + jitter, y: topY + (ty - topY) * frac });
                 }
                 lightningBolts.push({ x: tx, y: ty, segments: segs, life: 0.42, maxLife: 0.42 });
+                vfx.spawnBurst('lightning-impact', tx, ty, 66, '#facc15', '#fefce8', 0.45);
                 screenFlash = 1;
                 shake = 14;
                 sfx.lightning();
-                spawnPuffs(tx, ty, 'cocoa', 10);
                 if (target) {
                   target.hp = Math.max(0, target.hp - 36);
+                  hitFlashMap.set(target.uid, 1);
                   stunnedUntil.set(target.uid, animTime + 1.4);
                   popups.push({ x: target.x, y: target.y - 42, text: 'ZAP! -36', color: '#facc15', life: 1.05 });
                   me.score += 18;
@@ -3046,10 +3193,11 @@ export function SnowballFightArena({
                 const target = [...localPlayers.slice(1)]
                   .filter(isHostileFoe)
                   .sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y))[0];
+                sfx.dash();
+                sfx.speedTrail();
                 if (target) {
                   homingTargetUid = target.uid;
                   homingDashMs = ab.durationMs ?? 750;
-                  sfx.dash();
                   popups.push({ x: me.x, y: me.y - 44, text: 'LOCK ON!', color: '#38bdf8', life: 0.75 });
                 } else {
                   dashActiveMs = 360;
@@ -3063,11 +3211,18 @@ export function SnowballFightArena({
                 sfx.blast();
                 shake = 8;
                 throwAnimMap.set(me.uid, 1);
-                spawnPuffs(
+                vfx.spawnMuzzleFlash(
+                  me.x + Math.cos(blastAngle) * (PLAYER_R + 14),
+                  me.y + Math.sin(blastAngle) * (PLAYER_R + 14),
+                  blastAngle,
+                  '#fef08a',
+                  1.5
+                );
+                vfx.spawnPuffs(
                   me.x + Math.cos(blastAngle) * (PLAYER_R + 8),
                   me.y + Math.sin(blastAngle) * (PLAYER_R + 8),
-                  'cocoa',
-                  6
+                  'fire',
+                  5
                 );
                 localBalls.push({
                   id: nextBallId++,
@@ -3121,6 +3276,27 @@ export function SnowballFightArena({
             if (z.life <= 0) zones.splice(i, 1);
           }
 
+          // Throttled offline trails, heal sparkles, wing feathers, and thaw ice-shatter
+          const emitOfflineTrail = trailTimer <= 0;
+          const emitOfflineHeal = healSparkleTimer <= 0;
+          const emitOfflineFeather = wingFeatherTimer <= 0;
+          if (emitOfflineTrail) trailTimer = 0.055;
+          if (emitOfflineHeal) healSparkleTimer = 0.14;
+          if (emitOfflineFeather) wingFeatherTimer = 0.09;
+          if (me.alive) {
+            if (emitOfflineHeal && healingSnowMs > 0) vfx.spawnHealSparkle(me.x, me.y);
+            if (emitOfflineFeather && wingsActiveMs > 0) vfx.spawnWingFeather(me.x, me.y);
+          }
+          for (const pl of localPlayers) {
+            const isNowFrozen = pl.alive && (frozenUntil.get(pl.uid) ?? 0) > animTime;
+            if (prevFrozenSet.has(pl.uid) && !isNowFrozen) {
+              vfx.spawnIceShatter(pl.x, pl.y);
+              prevFrozenSet.delete(pl.uid);
+            } else if (isNowFrozen) {
+              prevFrozenSet.add(pl.uid);
+            }
+          }
+
           me.aimAngle = computeAimAngle(me, localPlayers, input, now);
           if (me.alive) {
             let moveX = input.moveX;
@@ -3130,19 +3306,22 @@ export function SnowballFightArena({
               moveX = dashDir.x;
               moveY = dashDir.y;
               speedMul = 2.75;
+              if (emitOfflineTrail) vfx.spawnTrailPoint(me.x, me.y, 'bee', 10);
             } else if (crushActiveMs > 0) {
               moveX = crushDir.x;
               moveY = crushDir.y;
               speedMul = 2.45;
+              if (emitOfflineTrail) vfx.spawnTrailPoint(me.x, me.y, 'crush', 12);
             } else if (slideActiveMs > 0) {
               moveX = slideDir.x;
               moveY = slideDir.y;
               speedMul = 2.15;
+              if (emitOfflineTrail) vfx.spawnTrailPoint(me.x, me.y, 'ice', 13);
             } else if (fireDashMs > 0) {
               moveX = fireDashDir.x;
               moveY = fireDashDir.y;
               speedMul = 2.8;
-              spawnPuffs(me.x, me.y, 'cocoa', 1);
+              if (emitOfflineTrail) vfx.spawnTrailPoint(me.x, me.y, 'fire', 12);
             } else if (homingDashMs > 0 && homingTargetUid) {
               const target = localPlayers.find((pl) => pl.uid === homingTargetUid && pl.alive);
               if (target) {
@@ -3151,7 +3330,7 @@ export function SnowballFightArena({
                 moveY = Math.sin(ang);
                 me.aimAngle = ang;
                 speedMul = 3.15;
-                spawnPuffs(me.x, me.y, 'snow', 1);
+                if (emitOfflineTrail) vfx.spawnTrailPoint(me.x, me.y, 'rush', 11);
               } else {
                 homingDashMs = 0;
                 homingTargetUid = null;
@@ -3577,9 +3756,15 @@ export function SnowballFightArena({
             if (b.ttl <= 0 || b.x < 0 || b.x > ARENA_WIDTH || b.y < 0 || b.y > ARENA_HEIGHT || hitObs) {
               if (b.kind === 'blast' && hitObs) {
                 zones.push({ x: b.x, y: b.y, r: 90, kind: 'blast', ownerUid: b.ownerUid, life: 0.48, maxLife: 0.48 });
-                spawnPuffs(b.x, b.y, 'cocoa', 12);
+                vfx.spawnBurst('blast', b.x, b.y, 92, '#fb7185', '#fef08a', 0.48);
                 shake = Math.max(shake, 8);
                 sfx.blast();
+              } else if (b.kind === 'inferno' && hitObs) {
+                vfx.spawnBurst('inferno', b.x, b.y, 72, '#f97316', '#fef08a', 0.42);
+                sfx.fireStorm();
+              } else if (b.kind === 'freeze' && hitObs) {
+                vfx.spawnIceShatter(b.x, b.y);
+                sfx.freeze();
               } else {
                 spawnPuffs(b.x, b.y, hitObs || b.kind === 'inferno' ? 'cocoa' : 'snow', hitObs ? 7 : 5);
               }
@@ -3594,7 +3779,8 @@ export function SnowballFightArena({
                 hit = true;
                 const blockedByShield = target.uid === 'you' && shieldActiveMs > 0;
                 if (blockedByShield) {
-                  spawnPuffs(target.x, target.y, 'snow', 8);
+                  vfx.spawnBurst('shield-pop', target.x, target.y, 44, '#7dd3fc', '#ffffff', 0.32);
+                  spawnPuffs(target.x, target.y, 'ice', 6);
                   popups.push({ x: target.x, y: target.y - 38, text: 'BLOCKED', color: '#7dd3fc', life: 0.7 });
                   sfx.flip();
                   break;
@@ -3607,12 +3793,18 @@ export function SnowballFightArena({
                 hitFlashMap.set(target.uid, 1);
                 if (b.kind === 'freeze') {
                   frozenUntil.set(target.uid, animTime + 3.0);
+                  vfx.spawnBurst('shield-pop', target.x, target.y, 46, '#22d3ee', '#e0f2fe', 0.38);
+                  sfx.freeze();
                   popups.push({ x: target.x, y: target.y - 40, text: 'FROZEN 3s!', color: '#22d3ee', life: 1.0 });
                 } else if (b.kind === 'inferno') {
                   zones.push({ x: target.x, y: target.y, r: 80, kind: 'blazing-storm', ownerUid: b.ownerUid, life: 0.65, maxLife: 0.65 });
+                  vfx.spawnBurst('inferno', target.x, target.y, 82, '#f97316', '#fef08a', 0.48);
+                  sfx.fireStorm();
                   popups.push({ x: target.x, y: target.y - 40, text: 'BOOM!', color: '#fb923c', life: 0.85 });
                 } else if (b.kind === 'blast') {
                   zones.push({ x: target.x, y: target.y, r: 105, kind: 'blast', ownerUid: b.ownerUid, life: 0.52, maxLife: 0.52 });
+                  vfx.spawnBurst('blast', target.x, target.y, 105, '#fb7185', '#fef08a', 0.54);
+                  sfx.blast();
                   const bang = Math.atan2(b.vy, b.vx);
                   const nextKnock = moveWithKnockback(
                     target.x,
