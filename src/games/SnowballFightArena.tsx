@@ -34,7 +34,7 @@ import {
   projectWorldToScreen,
   resolveIndicatorAngle,
   resolveMovementFacing,
-  rotateAbilityIntoAllSlot,
+  equipAbilityInCategorySlot,
   sanitizeAbilityGroup,
   smoothFacingAngle,
   unprojectScreenToWorld,
@@ -340,6 +340,7 @@ export function SnowballFightArena({
 
   const [portalModeAbilityIdx, setPortalModeAbilityIdx] = useState<number | null>(null);
   const [skillsDrawerOpen, setSkillsDrawerOpen] = useState(false);
+  const [abilitySlotTarget, setAbilitySlotTarget] = useState<SnowballCategorySlotId>('bolt');
   const [activeAbilityGroup, setActiveAbilityGroup] = useState<SnowballAbilityGroup>(() =>
     sanitizeAbilityGroup(initialAbilityGroup)
   );
@@ -533,16 +534,16 @@ export function SnowballFightArena({
     setRunKey((k) => k + 1);
   }, [gameInput, initialAbilityGroup]);
 
-  const handleSelectAbilityIntoAllSlot = useCallback(
-    (abilityId: string) => {
+  const handleEquipAbility = useCallback(
+    (abilityId: string, targetSlot: SnowballCategorySlotId) => {
       if (pausedRef.current) return;
       const ab = activeHero.abilities.find((a) => a.id === abilityId);
       if (!ab || ab.configurable) return;
       sfx.click();
-      // Rotate chosen ability into Slot 0 (returning prior Slot 0 occupant to the pool or swapping category slot)
-      // without automatically activating the ability.
-      setAbilityDock((prev) => rotateAbilityIntoAllSlot(prev, activeHero.abilities, abilityId));
-      setActiveAbilityGroup('all');
+      // Equipping only changes the three visible ability slots; it never casts the selected skill.
+      setAbilityDock((prev) =>
+        equipAbilityInCategorySlot(prev, activeHero.abilities, abilityId, targetSlot)
+      );
       setSkillsDrawerOpen(false);
       setPortalModeAbilityIdx(null);
     },
@@ -4230,14 +4231,8 @@ export function SnowballFightArena({
           </div>
         )}
 
-        {/* 5-Slot Rotating Ability Dock: ALL (swappable slot) | BOLT | HEAL | BLAST | SHIELD */}
+        {/* Three customizable in-match ability slots plus the ALL selection box */}
         {!hud.winner && (() => {
-          const allSlotIdx = abilityDock.allSlotAbilityId
-            ? activeHero.abilities.findIndex(
-                (a) => a.id === abilityDock.allSlotAbilityId && !a.configurable
-              )
-            : -1;
-          const allSlotAb = allSlotIdx >= 0 ? activeHero.abilities[allSlotIdx] : null;
           const poolAbilities = getAvailableAllPool(abilityDock, activeHero.abilities);
           const lockedAbilities = activeHero.abilities.filter((a) => a.configurable);
           const readyPoolCount = poolAbilities.filter((ab) => {
@@ -4266,79 +4261,11 @@ export function SnowballFightArena({
             return <Zap className={cls} style={style} />;
           };
 
-          const slotNameByAbilityId = new Map<string, string>();
-          for (const slotId of SNOWBALL_CATEGORY_SLOT_IDS) {
-            const slottedId = abilityDock.categorySlots[slotId];
-            if (slottedId) slotNameByAbilityId.set(slottedId, slotId.toUpperCase());
-          }
-
-          const renderPoolSkillButton = (ab: (typeof activeHero.abilities)[number]) => {
-            const idx = activeHero.abilities.findIndex((a) => a.id === ab.id);
-            const prog = idx >= 0 ? (hud.abilityProgress[idx] ?? 0) : 0;
-            const ready = idx >= 0 ? (hud.abilityReady[idx] ?? false) : false;
-            const slottedLabel = slotNameByAbilityId.get(ab.id);
-            return (
-              <button
-                key={ab.id}
-                type="button"
-                disabled={ab.configurable}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => handleSelectAbilityIntoAllSlot(ab.id)}
-                aria-label={ab.configurable ? ab.name : `Equip ${ab.name} into ALL slot`}
-                title={
-                  ab.configurable
-                    ? ab.name
-                    : slottedLabel
-                      ? `${ab.name} · Tap to swap with ALL slot`
-                      : `${ab.name} · Tap to equip into ALL slot`
-                }
-                className={`relative rounded-2xl border-2 flex flex-col items-center justify-center shrink-0 transition-transform active:scale-95 touch-manipulation ${sizeCls} ${
-                  ab.configurable
-                    ? 'bg-[#1e293b]/80 border-slate-500/60 text-slate-400 cursor-not-allowed'
-                    : ready
-                      ? 'bg-[#0f2547]/95 text-white shadow-lg hover:scale-105'
-                      : 'bg-[#091529]/85 text-slate-300'
-                }`}
-                style={{
-                  borderColor: ab.configurable
-                    ? 'rgba(100,116,139,0.5)'
-                    : ready
-                      ? ab.color
-                      : 'rgba(255,255,255,0.22)',
-                }}
-              >
-                {!ab.configurable && (
-                  <svg viewBox="0 0 44 44" className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none">
-                    <circle cx="22" cy="22" r="19" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="2.5" />
-                    <circle
-                      cx="22"
-                      cy="22"
-                      r="19"
-                      fill="none"
-                      stroke={ab.color}
-                      strokeWidth="2.8"
-                      strokeLinecap="round"
-                      strokeDasharray={2 * Math.PI * 19}
-                      strokeDashoffset={2 * Math.PI * 19 * (1 - prog)}
-                    />
-                  </svg>
-                )}
-                {slottedLabel && !ab.configurable && (
-                  <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 px-1 rounded bg-[#38bdf8] text-[#091529] text-[5.5px] font-black uppercase leading-tight tracking-tight">
-                    SWAP
-                  </span>
-                )}
-                {ab.configurable ? (
-                  <Lock className={iconCls} />
-                ) : (
-                  renderAbilityIcon(ab.icon, ready, ab.color, iconCls)
-                )}
-                <span className="text-[6.2px] font-black uppercase leading-none mt-0.5 tracking-tight">
-                  {ab.shortLabel}
-                </span>
-              </button>
-            );
-          };
+          const categoryMeta: { id: SnowballCategorySlotId; defaultLabel: string; color: string }[] = [
+            { id: 'bolt', defaultLabel: 'SLOT 1', color: '#facc15' },
+            { id: 'heal', defaultLabel: 'SLOT 2', color: '#4ade80' },
+            { id: 'blast', defaultLabel: 'SLOT 3', color: '#fb7185' },
+          ];
 
           const totalPoolItems = poolAbilities.length + lockedAbilities.length;
           const drawerColsCls =
@@ -4347,38 +4274,96 @@ export function SnowballFightArena({
               : totalPoolItems >= 4
                 ? 'grid-cols-4 sm:grid-cols-5'
                 : 'grid-cols-3 sm:grid-cols-4';
-          const drawerWidthCls =
-            totalPoolItems > 10 ? 'sm:w-[430px]' : 'sm:w-[300px]';
+          const drawerWidthCls = totalPoolItems > 10 ? 'sm:w-[430px]' : 'sm:w-[300px]';
 
-          const categoryMeta: { id: SnowballCategorySlotId; defaultLabel: string; color: string; fallbackIcon: string }[] = [
-            { id: 'bolt', defaultLabel: 'BOLT', color: '#facc15', fallbackIcon: 'lightning' },
-            { id: 'heal', defaultLabel: 'HEAL', color: '#4ade80', fallbackIcon: 'heal' },
-            { id: 'blast', defaultLabel: 'BLAST', color: '#fb7185', fallbackIcon: 'blast' },
-          ];
+          const renderPoolSkillButton = (ab: (typeof activeHero.abilities)[number]) => {
+            const idx = activeHero.abilities.findIndex((a) => a.id === ab.id);
+            const prog = idx >= 0 ? (hud.abilityProgress[idx] ?? 0) : 0;
+            const ready = idx >= 0 ? (hud.abilityReady[idx] ?? false) : false;
+            return (
+              <button
+                key={ab.id}
+                type="button"
+                disabled={ab.configurable}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => handleEquipAbility(ab.id, abilitySlotTarget)}
+                aria-label={ab.configurable ? ab.name : `Equip ${ab.name} in slot ${categoryMeta.findIndex((s) => s.id === abilitySlotTarget) + 1}`}
+                title={ab.configurable ? ab.name : `Equip ${ab.name} in selected slot`}
+                className={`relative rounded-2xl border-2 flex flex-col items-center justify-center shrink-0 transition-transform active:scale-95 touch-manipulation ${sizeCls} ${
+                  ab.configurable
+                    ? 'bg-[#1e293b]/80 border-slate-500/60 text-slate-400 cursor-not-allowed'
+                    : ready
+                      ? 'bg-[#0f2547]/95 text-white shadow-lg hover:scale-105'
+                      : 'bg-[#091529]/85 text-slate-300'
+                }`}
+                style={{
+                  borderColor: ab.configurable ? 'rgba(100,116,139,0.5)' : ready ? ab.color : 'rgba(255,255,255,0.22)',
+                }}
+              >
+                {!ab.configurable && (
+                  <svg viewBox="0 0 44 44" className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none">
+                    <circle cx="22" cy="22" r="19" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="2.5" />
+                    <circle
+                      cx="22" cy="22" r="19" fill="none" stroke={ab.color} strokeWidth="2.8"
+                      strokeLinecap="round" strokeDasharray={2 * Math.PI * 19}
+                      strokeDashoffset={2 * Math.PI * 19 * (1 - prog)}
+                    />
+                  </svg>
+                )}
+                {ab.configurable ? <Lock className={iconCls} /> : renderAbilityIcon(ab.icon, ready, ab.color, iconCls)}
+                <span className="text-[6.2px] font-black uppercase leading-none mt-0.5 tracking-tight">{ab.shortLabel}</span>
+              </button>
+            );
+          };
 
           const allActive = activeAbilityGroup === 'all';
           const shieldActiveGroup = activeAbilityGroup === 'shield';
 
           return (
             <>
-              {/* Expandable Rotating ALL Slot Pool Drawer */}
               {skillsDrawerOpen && (
                 <div
                   onPointerDown={(e) => e.stopPropagation()}
-                  className={`pointer-events-auto fixed inset-x-3 sm:inset-x-auto sm:right-6 top-12 sm:top-16 z-40 ${drawerWidthCls} max-h-[54vh] rounded-3xl bg-[rgba(9,21,41,0.96)] border-2 border-[#facc15]/60 p-2.5 sm:p-3 shadow-[0_14px_40px_rgba(0,0,0,0.65)] flex flex-col gap-2`}
+                  className={`pointer-events-auto fixed inset-x-3 sm:inset-x-auto sm:right-6 top-12 sm:top-16 z-40 ${drawerWidthCls} max-h-[54vh] rounded-3xl bg-[rgba(9,21,41,0.97)] border-2 border-[#facc15]/60 p-2.5 sm:p-3 shadow-[0_14px_40px_rgba(0,0,0,0.65)] flex flex-col gap-2`}
                 >
                   <div className="flex items-center justify-between px-1 gap-2">
                     <span className="text-[10px] sm:text-[11px] font-black uppercase tracking-[0.14em] text-[#fde047] truncate">
-                      {activeHero.name} · {allSlotAb ? `REPLACE ${allSlotAb.shortLabel}` : 'PICK ALL SLOT'} ({poolAbilities.length})
+                      {activeHero.name} · ALL ABILITIES ({poolAbilities.length})
                     </span>
                     <button
                       type="button"
                       onClick={() => setSkillsDrawerOpen(false)}
-                      aria-label="Close all skills"
+                      aria-label="Close all abilities"
                       className="w-7 h-7 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white shrink-0"
                     >
                       <X className="w-4 h-4" />
                     </button>
+                  </div>
+                  <p className="px-1 text-[9px] font-bold text-[#A9BCD9]">
+                    Choose a slot, then choose an ability. Equipping will not activate it.
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {categoryMeta.map((slot, index) => {
+                      const selected = abilitySlotTarget === slot.id;
+                      const equippedId = abilityDock.categorySlots[slot.id];
+                      const equipped = activeHero.abilities.find((a) => a.id === equippedId);
+                      return (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          onClick={() => setAbilitySlotTarget(slot.id)}
+                          aria-pressed={selected}
+                          className={`rounded-lg border px-2 py-1.5 text-left min-w-0 ${selected ? 'bg-[#173663] border-[#fde047]' : 'bg-[#091529] border-white/15'}`}
+                        >
+                          <span className="block text-[8px] font-black uppercase" style={{ color: slot.color }}>
+                            SLOT {index + 1}
+                          </span>
+                          <span className="block text-[9px] font-bold text-white truncate">
+                            {equipped?.shortLabel ?? 'EMPTY'}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                   <div className={`grid ${drawerColsCls} gap-1.5 justify-items-center overflow-y-auto pt-1 pr-0.5 pb-1`}>
                     {poolAbilities.map((ab) => renderPoolSkillButton(ab))}
@@ -4390,123 +4375,10 @@ export function SnowballFightArena({
               <div
                 onPointerDown={(e) => e.stopPropagation()}
                 className={`pointer-events-auto absolute z-30 flex items-center gap-1.5 ${
-                  isShortLandscape
-                    ? 'bottom-[154px] right-3'
-                    : 'bottom-[174px] sm:bottom-[190px] right-3 sm:right-6'
+                  isShortLandscape ? 'bottom-[154px] right-3' : 'bottom-[174px] sm:bottom-[190px] right-3 sm:right-6'
                 }`}
               >
-                {/* Slot 0: Rotating ALL Slot (starts as ALL; replaced by selected ability's actual name & icon!) */}
-                <div className="relative shrink-0">
-                  <button
-                    type="button"
-                    aria-pressed={allActive}
-                    onClick={() => {
-                      if (!allSlotAb) {
-                        sfx.click();
-                        setActiveAbilityGroup('all');
-                        setSkillsDrawerOpen((v) => !v);
-                        return;
-                      }
-                      if (activeAbilityGroup !== 'all') {
-                        // Select Slot 0 first without wasting the ability
-                        sfx.click();
-                        setActiveAbilityGroup('all');
-                        setSkillsDrawerOpen(false);
-                        return;
-                      }
-                      handleTriggerAbility(allSlotIdx);
-                    }}
-                    aria-label={allSlotAb ? `${allSlotAb.name} (rotating slot)` : 'ALL abilities'}
-                    title={
-                      allSlotAb
-                        ? `${allSlotAb.name} · Tap to cast · Use ALL chip to swap`
-                        : 'Open ALL ability selection pool'
-                    }
-                    className={`relative rounded-2xl border-2 flex flex-col items-center justify-center shrink-0 transition-all active:scale-95 touch-manipulation ${sizeCls} ${
-                      skillsDrawerOpen
-                        ? 'bg-[#b45309] border-[#fde047] text-white scale-105'
-                        : allSlotAb && portalModeAbilityIdx === allSlotIdx
-                          ? 'bg-[#581c87] text-white scale-105'
-                          : allActive
-                            ? 'bg-[#173663] text-white shadow-[0_0_12px_rgba(250,204,21,0.45)] scale-105'
-                            : 'bg-[#0f2547]/95 text-[#fde047]'
-                    }`}
-                    style={{
-                      borderColor: skillsDrawerOpen
-                        ? '#fde047'
-                        : allSlotAb && portalModeAbilityIdx === allSlotIdx
-                          ? '#f0abfc'
-                          : allActive
-                            ? allSlotAb
-                              ? allSlotAb.color
-                              : '#fde047'
-                            : allSlotAb
-                              ? `${allSlotAb.color}99`
-                              : 'rgba(250,204,21,0.55)',
-                    }}
-                  >
-                    {allSlotAb && (
-                      <svg viewBox="0 0 44 44" className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none">
-                        <circle cx="22" cy="22" r="19" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="2.5" />
-                        <circle
-                          cx="22"
-                          cy="22"
-                          r="19"
-                          fill="none"
-                          stroke={allSlotAb.color}
-                          strokeWidth="2.8"
-                          strokeLinecap="round"
-                          strokeDasharray={2 * Math.PI * 19}
-                          strokeDashoffset={2 * Math.PI * 19 * (1 - (hud.abilityProgress[allSlotIdx] ?? 0))}
-                        />
-                      </svg>
-                    )}
-                    {allActive && allSlotAb && (
-                      <span
-                        className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full border border-[#091529]"
-                        style={{ background: allSlotAb.color }}
-                      />
-                    )}
-                    {allSlotAb ? (
-                      renderAbilityIcon(
-                        allSlotAb.icon,
-                        (hud.abilityReady[allSlotIdx] ?? false) || allActive,
-                        allSlotAb.color,
-                        iconCls
-                      )
-                    ) : (
-                      <Grid2x2 className={iconCls} />
-                    )}
-                    <span className="text-[6.2px] font-black uppercase leading-none mt-0.5 tracking-tight">
-                      {allSlotAb ? allSlotAb.shortLabel : `ALL ${readyPoolCount}`}
-                    </span>
-                  </button>
-
-                  {/* Compact ALL swap chip when Slot 0 is occupied so player can always open pool & rotate */}
-                  {allSlotAb && (
-                    <button
-                      type="button"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        sfx.click();
-                        setSkillsDrawerOpen((v) => !v);
-                      }}
-                      aria-label="Open ALL ability pool to swap"
-                      title="Swap ALL slot ability"
-                      className={`absolute -top-3 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full border border-[#091529] text-[6.5px] font-black uppercase tracking-tight leading-none shadow active:scale-95 touch-manipulation ${
-                        skillsDrawerOpen
-                          ? 'bg-[#fde047] text-[#091529]'
-                          : 'bg-[#091529]/95 text-[#fde047] border-[#fde047]/70'
-                      }`}
-                    >
-                      ALL ▾
-                    </button>
-                  )}
-                </div>
-
-                {/* Slots 1–3: Category Slots (update cleanly when swapped with Slot 0!) */}
-                {categoryMeta.map((slot) => {
+                {categoryMeta.map((slot, index) => {
                   const slottedId = abilityDock.categorySlots[slot.id];
                   const idx = slottedId
                     ? activeHero.abilities.findIndex((a) => a.id === slottedId && !a.configurable)
@@ -4517,14 +4389,19 @@ export function SnowballFightArena({
                   const prog = ab ? (hud.abilityProgress[idx] ?? 0) : 0;
                   const isSelectedPortal = ab && portalModeAbilityIdx === idx;
                   const accent = ab?.color ?? slot.color;
+                  const isTarget = skillsDrawerOpen && abilitySlotTarget === slot.id;
                   return (
                     <button
                       key={slot.id}
                       type="button"
                       disabled={!ab}
-                      aria-pressed={isGroupActive}
+                      aria-pressed={isGroupActive || isTarget}
                       onClick={() => {
                         if (!ab) return;
+                        if (skillsDrawerOpen) {
+                          setAbilitySlotTarget(slot.id);
+                          return;
+                        }
                         if (activeAbilityGroup !== slot.id) {
                           sfx.click();
                           setActiveAbilityGroup(slot.id);
@@ -4533,66 +4410,63 @@ export function SnowballFightArena({
                         }
                         handleTriggerAbility(idx);
                       }}
-                      aria-label={ab ? `${ab.name}` : `${slot.defaultLabel} unavailable`}
-                      title={ab ? `${ab.name} · Tap when active to cast` : `${slot.defaultLabel} not available for ${activeHero.name}`}
+                      aria-label={ab ? `Slot ${index + 1}: ${ab.name}` : `Slot ${index + 1} empty`}
+                      title={ab ? `${ab.name} · Tap when active to use` : `Slot ${index + 1} is empty`}
                       className={`relative rounded-2xl border-2 flex flex-col items-center justify-center shrink-0 transition-all active:scale-95 touch-manipulation ${sizeCls} ${
                         !ab
                           ? 'bg-[#0f172a]/70 border-slate-600/45 text-slate-500 cursor-not-allowed'
                           : isSelectedPortal
                             ? 'bg-[#581c87] text-white scale-105'
-                            : isGroupActive
-                              ? 'bg-[#173663] text-white shadow-[0_0_12px_rgba(255,255,255,0.28)] scale-105'
-                              : ready
-                                ? 'bg-[#0f2547]/95 text-white/90 shadow-lg'
-                                : 'bg-[#091529]/85 text-slate-300'
+                            : isTarget
+                              ? 'bg-[#173663] text-white scale-105'
+                              : isGroupActive
+                                ? 'bg-[#173663] text-white shadow-[0_0_12px_rgba(255,255,255,0.28)] scale-105'
+                                : ready
+                                  ? 'bg-[#0f2547]/95 text-white/90 shadow-lg'
+                                  : 'bg-[#091529]/85 text-slate-300'
                       }`}
                       style={{
-                        borderColor: !ab
-                          ? 'rgba(100,116,139,0.45)'
-                          : isSelectedPortal
-                            ? '#f0abfc'
-                            : isGroupActive
-                              ? accent
-                              : ready
-                                ? `${accent}99`
-                                : 'rgba(255,255,255,0.2)',
+                        borderColor: !ab ? 'rgba(100,116,139,0.45)' : isSelectedPortal ? '#f0abfc' : isTarget ? '#fde047' : isGroupActive ? accent : ready ? `${accent}99` : 'rgba(255,255,255,0.2)',
                       }}
                     >
                       {ab && (
                         <svg viewBox="0 0 44 44" className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none">
                           <circle cx="22" cy="22" r="19" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="2.5" />
                           <circle
-                            cx="22"
-                            cy="22"
-                            r="19"
-                            fill="none"
-                            stroke={accent}
-                            strokeWidth="2.8"
-                            strokeLinecap="round"
-                            strokeDasharray={2 * Math.PI * 19}
+                            cx="22" cy="22" r="19" fill="none" stroke={accent} strokeWidth="2.8"
+                            strokeLinecap="round" strokeDasharray={2 * Math.PI * 19}
                             strokeDashoffset={2 * Math.PI * 19 * (1 - prog)}
                           />
                         </svg>
                       )}
-                      {isGroupActive && ab && (
-                        <span
-                          className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full border border-[#091529]"
-                          style={{ background: accent }}
-                        />
-                      )}
-                      {ab ? (
-                        renderAbilityIcon(ab.icon, ready || isGroupActive, accent, iconCls)
-                      ) : (
-                        <Lock className={iconCls} />
-                      )}
+                      {ab ? renderAbilityIcon(ab.icon, ready || isGroupActive, accent, iconCls) : <Lock className={iconCls} />}
                       <span className="text-[6.2px] font-black uppercase leading-none mt-0.5 tracking-tight">
-                        {ab ? ab.shortLabel : slot.defaultLabel}
+                        {ab ? ab.shortLabel : `SLOT ${index + 1}`}
                       </span>
                     </button>
                   );
                 })}
 
-                {/* Consumable Frost Shield Group Slot — Select first, tap again when active to consume */}
+                {/* ALL opens the complete ability pool; it never casts an ability. */}
+                <button
+                  type="button"
+                  aria-pressed={skillsDrawerOpen}
+                  onClick={() => {
+                    sfx.click();
+                    setAbilitySlotTarget('bolt');
+                    setSkillsDrawerOpen((v) => !v);
+                  }}
+                  aria-label="Open all character abilities"
+                  title="ALL · Choose which abilities appear in the three main slots"
+                  className={`relative rounded-2xl border-2 flex flex-col items-center justify-center shrink-0 transition-all active:scale-95 touch-manipulation ${sizeCls} ${
+                    skillsDrawerOpen ? 'bg-[#b45309] border-[#fde047] text-white scale-105' : 'bg-[#0f2547]/95 border-[#fde047]/70 text-[#fde047]'
+                  }`}
+                >
+                  <Grid2x2 className={iconCls} />
+                  <span className="text-[6.2px] font-black uppercase leading-none mt-0.5 tracking-tight">ALL {readyPoolCount}</span>
+                </button>
+
+                {/* Existing consumable Frost Shield remains separate and unchanged. */}
                 <button
                   type="button"
                   disabled={hud.shieldCount <= 0}
