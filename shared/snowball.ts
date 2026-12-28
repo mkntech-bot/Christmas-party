@@ -319,20 +319,15 @@ export interface AbilityDockState {
 export function createInitialAbilityDock(
   abilities: readonly { id: string; configurable?: boolean }[]
 ): AbilityDockState {
-  const used = new Set<string>();
   const categorySlots: Record<SnowballCategorySlotId, string | null> = {
     bolt: null,
     heal: null,
     blast: null,
   };
-  for (const slotId of SNOWBALL_CATEGORY_SLOT_IDS) {
-    const idx = resolveAbilityIndexForGroup(abilities, slotId);
-    const candidate = idx >= 0 ? abilities[idx] : null;
-    if (candidate && !candidate.configurable && !used.has(candidate.id)) {
-      categorySlots[slotId] = candidate.id;
-      used.add(candidate.id);
-    }
-  }
+  const playableAbilities = abilities.filter((ability) => !ability.configurable);
+  SNOWBALL_CATEGORY_SLOT_IDS.forEach((slotId, index) => {
+    categorySlots[slotId] = playableAbilities[index]?.id ?? null;
+  });
   return { categorySlots };
 }
 
