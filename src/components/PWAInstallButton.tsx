@@ -12,10 +12,11 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { sfx } from '../games/sfx.ts';
-import { usePWAInstall, type InstallPlatform } from '../hooks/usePWAInstall.ts';
+import type { usePWAInstall } from '../hooks/usePWAInstall.ts';
+import type { InstallPlatform } from '../hooks/usePWAInstall.ts';
 
-export function PWAInstallButton() {
-  const { isInstalled, canPromptNatively, platform, isInIframe, triggerInstall } = usePWAInstall();
+export function PWAInstallButton({ install }: { install: ReturnType<typeof usePWAInstall> }) {
+  const { isInstalled, canPromptNatively, platform, isInIframe, triggerInstall } = install;
   const [showInstructions, setShowInstructions] = useState(false);
   const [selectedTab, setSelectedTab] = useState<InstallPlatform>(platform);
   const [justInstalled, setJustInstalled] = useState(false);
