@@ -16,6 +16,7 @@ import { RewardsPage } from './pages/RewardsPage.tsx';
 import { ProfilePage } from './pages/ProfilePage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { isMusicEnabled, isSfxMuted, setMusicEnabled, setSfxMuted, sfx } from './games/sfx.ts';
+import { usePWAInstall } from './hooks/usePWAInstall.ts';
 
 function getInitialRoute(): AppRoute {
   try {
@@ -43,6 +44,8 @@ function getCameraPreset(route: AppRoute): VillageCameraPreset {
 }
 
 function AppShell() {
+  // Keep install-prompt event listeners alive across in-app navigation.
+  const pwaInstall = usePWAInstall();
   const [route, setRoute] = useState<AppRoute>(getInitialRoute);
   const [snowEnabled, setSnowEnabled] = useState<boolean>(() => {
     try {
@@ -120,7 +123,7 @@ function AppShell() {
       )}
 
       <main className="flex-1 relative z-10">
-        {route.page === 'home' && <HomePage onNavigate={setRoute} />}
+        {route.page === 'home' && <HomePage onNavigate={setRoute} pwaInstall={pwaInstall} />}
         {route.page === 'games' && <GamesPage onNavigate={setRoute} />}
         {route.page === 'multiplayer' && (
           <MultiplayerPage
