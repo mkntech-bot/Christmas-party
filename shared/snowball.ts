@@ -312,9 +312,7 @@ export const SNOWBALL_CATEGORY_SLOT_IDS: readonly SnowballCategorySlotId[] = [
 ];
 
 export interface AbilityDockState {
-  /** Currently equipped ability occupying Slot 0 (replacing ALL). null means Slot 0 shows ALL. */
-  allSlotAbilityId: string | null;
-  /** Abilities currently sitting in the BOLT, HEAL, and BLAST category slots. */
+  /** The three abilities currently equipped in the player's in-match ability slots. */
   categorySlots: Record<SnowballCategorySlotId, string | null>;
 }
 
@@ -335,63 +333,51 @@ export function createInitialAbilityDock(
       used.add(candidate.id);
     }
   }
-  return { allSlotAbilityId: null, categorySlots };
+  return { categorySlots };
 }
 
 /**
- * Rotates a chosen playable ability into Slot 0 (the ALL slot).
- * - If the chosen ability currently occupies BOLT/HEAL/BLAST, it swaps cleanly with the
- *   previous Slot 0 occupant (e.g. RUSH | BOLT | HEAL -> HEAL | BOLT | RUSH).
- * - If Slot 0 was previously empty (ALL) and the chosen ability occupied a category slot,
- *   an unslotted playable ability fills the vacated slot when available (or null if none exist),
- *   guaranteeing zero duplicates and zero lost abilities.
- * - If the chosen ability was unslotted, the previous Slot 0 occupant automatically returns
- *   to the available ALL selection pool while category buttons stay unchanged.
+ * Equips a playable ability into one of the three visible in-match slots.
+ * If it is already equipped in another slot, the two abilities swap.
+ * The replaced ability returns to the ALL pool; nothing is duplicated or lost.
  */
-export function rotateAbilityIntoAllSlot(
+export function equipAbilityInCategorySlot(
   dock: AbilityDockState,
   abilities: readonly { id: string; configurable?: boolean }[],
-  chosenAbilityId: string
+  chosenAbilityId: string,
+  targetSlot: SnowballCategorySlotId
 ): AbilityDockState {
   const valid = abilities.find((ab) => ab.id === chosenAbilityId && !ab.configurable);
   if (!valid) return dock;
-  if (dock.allSlotAbilityId === chosenAbilityId) return dock;
+  if (dock.categorySlots[targetSlot] === chosenAbilityId) return dock;
 
-  const prevAll = dock.allSlotAbilityId;
   const nextCategorySlots: Record<SnowballCategorySlotId, string | null> = {
     ...dock.categorySlots,
   };
-
   const occupiedSlot = SNOWBALL_CATEGORY_SLOT_IDS.find(
-    (slotId) => nextCategorySlots[slotId] === chosenAbilityId
+    (slotId) => slotId !== targetSlot && nextCategorySlots[slotId] === chosenAbilityId
   );
+  const replacedAbilityId = nextCategorySlots[targetSlot];
 
+  nextCategorySlots[targetSlot] = chosenAbilityId;
   if (occupiedSlot) {
-    if (prevAll) {
-      nextCategorySlots[occupiedSlot] = prevAll;
-    } else {
-      const slottedNow = new Set<string>([chosenAbilityId]);
-      for (const s of SNOWBALL_CATEGORY_SLOT_IDS) {
-        const id = nextCategorySlots[s];
-        if (id && s !== occupiedSlot) slottedNow.add(id);
-      }
-      const filler = abilities.find((ab) => !ab.configurable && !slottedNow.has(ab.id));
-      nextCategorySlots[occupiedSlot] = filler ? filler.id : null;
-    }
+    nextCategorySlots[occupiedSlot] = replacedAbilityId;
   }
 
-  return {
-    allSlotAbilityId: chosenAbilityId,
-    categorySlots: nextCategorySlots,
-  };
+  return { categorySlots: nextCategorySlots };
 }
 
-/** Returns all playable hero abilities currently available inside the ALL selection pool. */
+/** ALL contains every playable character ability that is not currently in the three visible slots. */
 export function getAvailableAllPool<T extends { id: string; configurable?: boolean }>(
   dock: AbilityDockState,
   abilities: readonly T[]
 ): T[] {
-  return abilities.filter((ab) => !ab.configurable && ab.id !== dock.allSlotAbilityId);
+  const equipped = new Set(
+    SNOWBALL_CATEGORY_SLOT_IDS
+      .map((slotId) => dock.categorySlots[slotId])
+      .filter((id): id is string => Boolean(id))
+  );
+  return abilities.filter((ab) => !ab.configurable && !equipped.has(ab.id));
 }
 
 // ── Distance-Based Target Locking with Hysteresis (offline & multiplayer) ──
