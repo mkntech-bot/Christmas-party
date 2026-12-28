@@ -4524,7 +4524,7 @@ export function SnowballFightArena({
             }`}
           >
             {/* Bottom-Left: Translucent Sky-Blue 4-Arrow Joystick */}
-            <div className="pointer-events-auto translate-x-[19vw] translate-y-[8vh]">
+            <div className="pointer-events-auto translate-x-3 -translate-y-3">
               <VirtualJoystick
                 variant="arrows"
                 accent="sky"
