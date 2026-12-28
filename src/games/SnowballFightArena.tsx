@@ -27,7 +27,6 @@ import {
   BLADE_WINGS_TICK_MS,
   SNOW_DRIFTS,
   SNOW_OBSTACLES,
-  SNOWBALL_CATEGORY_SLOT_IDS,
   SNOWBALL_RELOAD_DURATION_MS,
   createInitialAbilityDock,
   getAvailableAllPool,
@@ -4316,7 +4315,6 @@ export function SnowballFightArena({
             );
           };
 
-          const allActive = activeAbilityGroup === 'all';
           const shieldActiveGroup = activeAbilityGroup === 'shield';
 
           return (
