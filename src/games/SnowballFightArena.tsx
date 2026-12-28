@@ -757,8 +757,8 @@ export function SnowballFightArena({
         aimAngle: 0,
         hp: activeHero.maxHp,
         maxHp: activeHero.maxHp,
-        ammo: activeHero.ammoMax,
-        maxAmmo: activeHero.ammoMax,
+        ammo: 15,
+        maxAmmo: 15,
         score: 0,
         eliminations: 0,
         alive: true,
@@ -3415,7 +3415,7 @@ export function SnowballFightArena({
             }
 
             if (input.throwBall && throwCooldown <= 0 && me.ammo > 0 && localReloadMs <= 0) {
-              throwCooldown = 0.25;
+              throwCooldown = 0.18;
               me.ammo -= 1;
               sfx.throwBall();
               throwAnimMap.set(me.uid, 1);
@@ -4400,12 +4400,6 @@ export function SnowballFightArena({
                           setAbilitySlotTarget(slot.id);
                           return;
                         }
-                        if (activeAbilityGroup !== slot.id) {
-                          sfx.click();
-                          setActiveAbilityGroup(slot.id);
-                          setSkillsDrawerOpen(false);
-                          return;
-                        }
                         handleTriggerAbility(idx);
                       }}
                       aria-label={ab ? `Slot ${index + 1}: ${ab.name}` : `Slot ${index + 1} empty`}
@@ -4530,7 +4524,7 @@ export function SnowballFightArena({
             }`}
           >
             {/* Bottom-Left: Translucent Sky-Blue 4-Arrow Joystick */}
-            <div className="pointer-events-auto">
+            <div className="pointer-events-auto translate-x-[19vw] translate-y-[8vh]">
               <VirtualJoystick
                 variant="arrows"
                 accent="sky"
