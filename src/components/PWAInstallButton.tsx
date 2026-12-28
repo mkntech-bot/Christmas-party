@@ -15,7 +15,15 @@ import { sfx } from '../games/sfx.ts';
 import type { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import type { InstallPlatform } from '../hooks/usePWAInstall.ts';
 
-export function PWAInstallButton({ install }: { install: ReturnType<typeof usePWAInstall> }) {
+const fallbackInstall: ReturnType<typeof usePWAInstall> = {
+  isInstalled: false,
+  canPromptNatively: false,
+  platform: 'desktop',
+  isInIframe: false,
+  triggerInstall: async () => 'unavailable',
+};
+
+export function PWAInstallButton({ install = fallbackInstall }: { install?: ReturnType<typeof usePWAInstall> }) {
   const { isInstalled, canPromptNatively, platform, isInIframe, triggerInstall } = install;
   const [showInstructions, setShowInstructions] = useState(false);
   const [selectedTab, setSelectedTab] = useState<InstallPlatform>(platform);
