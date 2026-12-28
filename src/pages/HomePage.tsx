@@ -2,12 +2,14 @@ import { Play, KeyRound, Users, Shield, Trophy, Settings, Gift, Star } from 'luc
 import { sfx } from '../games/sfx.ts';
 import type { AppRoute } from '../components/TopBar.tsx';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
+import type { usePWAInstall } from '../hooks/usePWAInstall.ts';
 
 interface HomePageProps {
   onNavigate: (next: AppRoute) => void;
+  pwaInstall: ReturnType<typeof usePWAInstall>;
 }
 
-export function HomePage({ onNavigate }: HomePageProps) {
+export function HomePage({ onNavigate, pwaInstall }: HomePageProps) {
   const go = (next: AppRoute, isPrimary = false) => {
     if (isPrimary) sfx.portal();
     else sfx.click();
@@ -119,7 +121,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
         </nav>
 
         {/* Direct Main-Menu Install App Button (auto-hides when already installed) */}
-        <PWAInstallButton />
+        <PWAInstallButton install={pwaInstall} />
       </div>
 
       {/* Subtle Floating Icon-Only Rewards Button (top-left opposite TopBar controls — never overlaps menu tiles) */}
