@@ -648,7 +648,7 @@ export function SnowballFightArena({
 
     const PLAYER_R = 19;
     const SPEED = 240;
-    const BALL_SPEED = 540;
+    const BALL_SPEED = 720;
     const BLOCK_HEIGHT = 48;
     const ISLAND_DEPTH = 92;
 
@@ -2564,7 +2564,7 @@ export function SnowballFightArena({
           facingAngleMap.set(me.uid, smoothFacingAngle(prevF, targetF, Math.min(1, dt * 14)));
         }
 
-        if (now - lastOnlineSend > 45 && !pausedRef.current && snap?.phase !== 'finished') {
+        if (now - lastOnlineSend > 16 && !pausedRef.current && snap?.phase !== 'finished') {
           onOnlineInput({
             moveX: input.moveX,
             moveY: input.moveY,
@@ -3415,7 +3415,7 @@ export function SnowballFightArena({
             }
 
             if (input.throwBall && throwCooldown <= 0 && me.ammo > 0 && localReloadMs <= 0) {
-              throwCooldown = 0.18;
+              throwCooldown = 0.12;
               me.ammo -= 1;
               sfx.throwBall();
               throwAnimMap.set(me.uid, 1);
