@@ -408,8 +408,8 @@ export function SnowballFightArena({
   }>({
     hp: activeHero.maxHp,
     maxHp: activeHero.maxHp,
-    ammo: activeHero.ammoMax,
-    maxAmmo: activeHero.ammoMax,
+    ammo: 15,
+    maxAmmo: 15,
     score: 0,
     ko: 0,
     aliveCount: 4,
