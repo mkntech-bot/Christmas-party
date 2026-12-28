@@ -4394,12 +4394,15 @@ export function SnowballFightArena({
                       type="button"
                       disabled={!ab}
                       aria-pressed={isGroupActive || isTarget}
-                      onClick={() => {
+                      onPointerDown={(e) => {
                         if (!ab) return;
+                        e.preventDefault();
+                        e.stopPropagation();
                         if (skillsDrawerOpen) {
                           setAbilitySlotTarget(slot.id);
                           return;
                         }
+                        // Activate on pointer-down so another finger can keep moving.
                         handleTriggerAbility(idx);
                       }}
                       aria-label={ab ? `Slot ${index + 1}: ${ab.name}` : `Slot ${index + 1} empty`}
@@ -4463,14 +4466,12 @@ export function SnowballFightArena({
                   type="button"
                   disabled={hud.shieldCount <= 0}
                   aria-pressed={shieldActiveGroup}
-                  onClick={() => {
+                  onPointerDown={(e) => {
                     if (hud.shieldCount <= 0) return;
-                    if (activeAbilityGroup !== 'shield') {
-                      sfx.click();
-                      setActiveAbilityGroup('shield');
-                      setSkillsDrawerOpen(false);
-                      return;
-                    }
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setActiveAbilityGroup('shield');
+                    setSkillsDrawerOpen(false);
                     handleTriggerShield();
                   }}
                   aria-label="Frost Shield"
