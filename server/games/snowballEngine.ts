@@ -164,8 +164,8 @@ export class SnowballArenaEngine {
           aimAngle,
           hp: hero.maxHp,
           maxHp: hero.maxHp,
-          ammo: hero.ammoMax,
-          maxAmmo: hero.ammoMax,
+          ammo: 15,
+          maxAmmo: 15,
           score: 0,
           eliminations: 0,
           alive: true,
@@ -393,7 +393,7 @@ export class SnowballArenaEngine {
     }
 
     if (payload.throwBall && !rt.state.reloading && rt.throwCooldown <= 0 && rt.state.ammo > 0) {
-      rt.throwCooldown = 0.25;
+      rt.throwCooldown = 0.18;
       rt.state.ammo -= 1;
       this.projectiles.push({
         id: this.nextId++,
