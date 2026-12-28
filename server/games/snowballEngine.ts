@@ -62,7 +62,7 @@ interface PlayerRuntime {
 const MATCH_DURATION_MS = 90_000;
 const PLAYER_RADIUS = 19;
 const PLAYER_SPEED = 240;
-const BALL_SPEED = 540;
+const BALL_SPEED = 720;
 const TICK_MS = 50; // 20Hz authoritative simulation
 const EVENT_TTL_MS = 900;
 
@@ -393,7 +393,7 @@ export class SnowballArenaEngine {
     }
 
     if (payload.throwBall && !rt.state.reloading && rt.throwCooldown <= 0 && rt.state.ammo > 0) {
-      rt.throwCooldown = 0.18;
+      rt.throwCooldown = 0.12;
       rt.state.ammo -= 1;
       this.projectiles.push({
         id: this.nextId++,
