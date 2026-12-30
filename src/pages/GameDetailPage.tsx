@@ -32,10 +32,11 @@ import { AbilityGroupSelector } from '../components/AbilityGroupSelector.tsx';
 import { AboutGameModal } from '../components/AboutGameModal.tsx';
 import { PrivateRoomLobby } from '../components/PrivateRoomLobby.tsx';
 import { RotateToLandscapePrompt } from '../components/mobile/RotateToLandscapePrompt.tsx';
+import { SnowballLoadingScreen } from '../components/mobile/SnowballLoadingScreen.tsx';
 import { useAuth } from '../contexts/AuthContext.tsx';
 import { usePlayerProgress } from '../contexts/PlayerProgressContext.tsx';
 import { useGameSocket } from '../hooks/useGameSocket.ts';
-import { useLandscapeLock } from '../hooks/useLandscapeLock.ts';
+import { requestSnowballLandscapeNow, useLandscapeLock } from '../hooks/useLandscapeLock.ts';
 import { SnowballFightArena } from '../games/SnowballFightArena.tsx';
 import { AfricanChristmasRunner } from '../games/AfricanChristmasRunner.tsx';
 import { ChristmasPuzzleChallenge } from '../games/ChristmasPuzzleChallenge.tsx';
@@ -87,6 +88,7 @@ export function GameDetailPage({
   };
 
   const [playingSolo, setPlayingSolo] = useState(Boolean(autoPlay && !initialRoomCode));
+  const [enteringSnowball, setEnteringSnowball] = useState(false);
   const [selectedModeId, setSelectedModeId] = useState(game?.modes[0]?.id ?? 'ffa');
   const [aboutOpen, setAboutOpen] = useState(false);
   const [showRoomPanel, setShowRoomPanel] = useState(Boolean(initialRoomCode));
@@ -95,6 +97,7 @@ export function GameDetailPage({
 
   useEffect(() => {
     setPlayingSolo(Boolean(autoPlay && !initialRoomCode));
+    setEnteringSnowball(false);
     setSelectedModeId(game?.modes[0]?.id ?? 'ffa');
     setShowRoomPanel(Boolean(initialRoomCode));
     setAboutOpen(false);
@@ -116,8 +119,40 @@ export function GameDetailPage({
   const isRunner = game?.slug === 'african-christmas-runner';
   const showLiveSnowball = Boolean(isSnowball && socket.snowballState);
   const showLivePartyCup = Boolean(isPartyCup && socket.partyCupState);
-  const isInActiveGame = Boolean(game && (showLiveSnowball || showLivePartyCup || playingSolo));
+  const isInActiveGame = Boolean(
+    game && (showLiveSnowball || showLivePartyCup || playingSolo || enteringSnowball)
+  );
   const landscape = useLandscapeLock(Boolean(isSnowball));
+
+  useEffect(() => {
+    if (!enteringSnowball || playingSolo) return;
+    let fired = false;
+    let innerTimer: number | null = null;
+    const launch = () => {
+      if (fired) return;
+      fired = true;
+      setPlayingSolo(true);
+    };
+    const fallbackTimer = window.setTimeout(launch, 60);
+    const rafId = requestAnimationFrame(() => {
+      innerTimer = window.setTimeout(() => {
+        window.clearTimeout(fallbackTimer);
+        launch();
+      }, 0);
+    });
+    return () => {
+      fired = true;
+      window.clearTimeout(fallbackTimer);
+      if (innerTimer !== null) window.clearTimeout(innerTimer);
+      cancelAnimationFrame(rafId);
+    };
+  }, [enteringSnowball, playingSolo]);
+
+  useEffect(() => {
+    if (showLiveSnowball && enteringSnowball) {
+      setEnteringSnowball(false);
+    }
+  }, [showLiveSnowball, enteringSnowball]);
 
   useEffect(() => {
     onActiveGameChange?.(isInActiveGame);
@@ -220,6 +255,7 @@ export function GameDetailPage({
   if (playingSolo) {
     const exit = () => {
       sfx.back();
+      setEnteringSnowball(false);
       setPlayingSolo(false);
     };
     const localName = profile?.displayName || user?.displayName || 'You';
@@ -412,6 +448,9 @@ export function GameDetailPage({
                 type="button"
                 onClick={() => {
                   sfx.click();
+                  if (isSnowball) {
+                    void requestSnowballLandscapeNow();
+                  }
                   setShowRoomPanel((v) => !v);
                 }}
                 className="game-btn-evergreen px-4 py-3 rounded-2xl inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-white"
@@ -423,14 +462,18 @@ export function GameDetailPage({
 
             <button
               type="button"
+              disabled={enteringSnowball}
               onClick={() => {
-                sfx.portal();
                 if (isSnowball) {
-                  landscape.attemptLandscapeLock();
+                  setEnteringSnowball(true);
+                  void requestSnowballLandscapeNow();
+                  sfx.portal();
+                  return;
                 }
+                sfx.portal();
                 setPlayingSolo(true);
               }}
-              className="game-btn-primary px-6 py-3 rounded-2xl inline-flex items-center gap-2 text-white font-display text-xl font-bold tracking-wider"
+              className="game-btn-primary px-6 py-3 rounded-2xl inline-flex items-center gap-2 text-white font-display text-xl font-bold tracking-wider disabled:opacity-80"
             >
               <Play className="w-5 h-5 fill-current" />
               START
@@ -787,9 +830,18 @@ export function GameDetailPage({
       )}
 
       <AboutGameModal game={game} open={aboutOpen} onClose={() => setAboutOpen(false)} />
+      {isSnowball && enteringSnowball && !playingSolo && (
+        <SnowballLoadingScreen
+          progress={4}
+          stageLabel="Preparing the battlefield..."
+          ready={false}
+          modeLabel={game.modes.find((m) => m.id === selectedModeId)?.label ?? 'Practice Mode'}
+        />
+      )}
       <RotateToLandscapePrompt
         visible={landscape.isPortraitMobile}
-        onRetryLock={landscape.attemptLandscapeLock}
+        onBack={() => onNavigate({ page: 'games' })}
+        backLabel="Back to Worlds"
         lockStatus={landscape.lockStatus}
         lockMessage={landscape.lockMessage}
         isLocking={landscape.isLocking}

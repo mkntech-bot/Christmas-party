@@ -203,6 +203,74 @@
   will-change: transform, opacity;
 }
 
+@keyframes snowball-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes loading-shimmer {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes loading-dot-pulse {
+  0%, 20% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.2;
+  }
+}
+
+.snowball-spin-slow {
+  animation: snowball-spin 9s linear infinite;
+  will-change: transform;
+}
+
+.snowball-spin-reverse {
+  animation: snowball-spin 14s linear infinite reverse;
+  will-change: transform;
+}
+
+.snowball-roll {
+  animation: snowball-spin 6.5s linear infinite;
+  will-change: transform;
+}
+
+.loading-bar-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: loading-shimmer 1.45s ease-in-out infinite;
+  will-change: transform;
+}
+
+.loading-dot-1 {
+  animation: loading-dot-pulse 1.2s ease-in-out infinite;
+}
+
+.loading-dot-2 {
+  animation: loading-dot-pulse 1.2s ease-in-out 0.2s infinite;
+}
+
+.loading-dot-3 {
+  animation: loading-dot-pulse 1.2s ease-in-out 0.4s infinite;
+}
+
 @layer components {
   .safe-game-shell {
     padding-top: env(safe-area-inset-top);

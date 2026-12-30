@@ -8,6 +8,7 @@ import {
   disposeObject3D,
   mulberry32,
 } from './threePbrKit.ts';
+import { getCachedPbrTextures } from './snowballTextureCache.ts';
 
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
@@ -279,7 +280,9 @@ export function buildWinterForest(opts: {
   const { arenaW, arenaD, rng, snowMat, shadowTex, maxAniso, isSoftwareGl } = opts;
   const group = new THREE.Group();
 
-  const barkTex = createBarkPbrTextures(1, 2, maxAniso);
+  const barkTex = getCachedPbrTextures('winter:bark', 1, 2, maxAniso, () =>
+    createBarkPbrTextures(1, 2, maxAniso)
+  );
   const barkMat = new THREE.MeshStandardMaterial({
     map: barkTex.map,
     roughnessMap: barkTex.roughnessMap,
@@ -537,10 +540,16 @@ export function buildWinterCastle(opts: {
   const castle = new THREE.Group();
   castle.position.set(0, 0, -arenaD * 0.5 - 5.2);
 
-  // Paired PBR textures (256x256 for low memory + crisp anisotropic filtering)
-  const masonryTex = createStoneMasonryPbrTextures(2.5, 1.5, maxAniso);
-  const roofTex = createRoofSlatePbrTextures(3.5, 2.2, maxAniso);
-  const doorTex = createTimberDoorPbrTextures(1, 1, maxAniso);
+  // Paired PBR textures (256x256 cached for low memory + crisp anisotropic filtering)
+  const masonryTex = getCachedPbrTextures('winter:masonry', 2.5, 1.5, maxAniso, () =>
+    createStoneMasonryPbrTextures(2.5, 1.5, maxAniso)
+  );
+  const roofTex = getCachedPbrTextures('winter:roof-slate', 3.5, 2.2, maxAniso, () =>
+    createRoofSlatePbrTextures(3.5, 2.2, maxAniso)
+  );
+  const doorTex = getCachedPbrTextures('winter:timber-door', 1, 1, maxAniso, () =>
+    createTimberDoorPbrTextures(1, 1, maxAniso)
+  );
 
   const stoneMat = new THREE.MeshStandardMaterial({
     map: masonryTex.map,

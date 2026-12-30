@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { detectSoftwareGl } from '../games/threePbrKit.ts';
 
 export type VillageCameraPreset =
   | 'menu'
@@ -16,6 +17,7 @@ interface ChristmasVillage3DProps {
   preset: VillageCameraPreset;
   snowEnabled: boolean;
   dimmed?: boolean;
+  paused?: boolean;
 }
 
 const CAMERA_TARGETS: Record<
@@ -40,20 +42,6 @@ const _targetLook = new THREE.Vector3();
 const _lookCurrent = new THREE.Vector3(1.8, 2.5, 0);
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
-
-function detectSoftwareGl(): boolean {
-  try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
 
 function groundHeightAt(x: number, z: number): number {
   const dist = Math.hypot(x, z);
@@ -580,10 +568,17 @@ function buildVillager(coatColor: number, hatColor: number, scarfColor: number, 
   return g;
 }
 
-export function ChristmasVillage3D({ preset, snowEnabled, dimmed = false }: ChristmasVillage3DProps) {
+export function ChristmasVillage3D({
+  preset,
+  snowEnabled,
+  dimmed = false,
+  paused = false,
+}: ChristmasVillage3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const presetRef = useRef<VillageCameraPreset>(preset);
   const snowRef = useRef<boolean>(snowEnabled);
+  const pausedRef = useRef<boolean>(paused);
+  const resumeLoopRef = useRef<(() => void) | null>(null);
   const pointerRef = useRef({ x: 0, y: 0 });
 
   useEffect(() => {
@@ -593,6 +588,13 @@ export function ChristmasVillage3D({ preset, snowEnabled, dimmed = false }: Chri
   useEffect(() => {
     snowRef.current = snowEnabled;
   }, [snowEnabled]);
+
+  useEffect(() => {
+    pausedRef.current = paused;
+    if (!paused) {
+      resumeLoopRef.current?.();
+    }
+  }, [paused]);
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
@@ -1036,8 +1038,14 @@ export function ChristmasVillage3D({ preset, snowEnabled, dimmed = false }: Chri
       frameId = window.setTimeout(poll, 5);
     }
 
+    let loopRunning = true;
+
     function tick(now: number) {
       if (disposed) return;
+      if (pausedRef.current) {
+        loopRunning = false;
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
       elapsed += dt;
@@ -1112,10 +1120,22 @@ export function ChristmasVillage3D({ preset, snowEnabled, dimmed = false }: Chri
       }
     }
 
-    frameId = requestAnimationFrame(tick);
+    resumeLoopRef.current = () => {
+      if (disposed || loopRunning || pausedRef.current) return;
+      loopRunning = true;
+      lastTs = performance.now();
+      frameId = requestAnimationFrame(tick);
+    };
+
+    if (!pausedRef.current) {
+      frameId = requestAnimationFrame(tick);
+    } else {
+      loopRunning = false;
+    }
 
     return () => {
       disposed = true;
+      resumeLoopRef.current = null;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       window.removeEventListener('resize', onResize);
@@ -1130,7 +1150,11 @@ export function ChristmasVillage3D({ preset, snowEnabled, dimmed = false }: Chri
   }, []);
 
   return (
-    <div className="fixed inset-0 z-0 overflow-hidden bg-[#0C1730]" aria-hidden="true">
+    <div
+      className="fixed inset-0 z-0 overflow-hidden bg-[#0C1730]"
+      style={paused ? { visibility: 'hidden' } : undefined}
+      aria-hidden="true"
+    >
       <div ref={mountRef} className="w-full h-full" />
       {/* Subtle atmospheric vignette for readable game UI (no blur over WebGL) */}
       <div

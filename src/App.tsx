@@ -109,6 +109,7 @@ function AppShell() {
         preset={getCameraPreset(route)}
         snowEnabled={snowEnabled}
         dimmed={!isMenu}
+        paused={inActiveGame}
       />
 
       {!inActiveGame && (

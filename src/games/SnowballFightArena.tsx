@@ -64,7 +64,10 @@ import {
 import { CharacterPreview } from '../components/CharacterPreview.tsx';
 import { drawHeroCharacter } from './snowballCharacterDraw.ts';
 import { drawHardSurfaceBot } from './hardSurface.ts';
-import { createSnowball3DRenderer } from './snowball3dRenderer.ts';
+import {
+  createSnowball3DRendererAsync,
+  type Snowball3DRendererHandle,
+} from './snowball3dRenderer.ts';
 import {
   createVfxManager,
   drawBladeWingsFloorRing,
@@ -76,6 +79,7 @@ import { isSfxMuted, setSfxMuted, sfx } from './sfx.ts';
 import { useGameInput, useIsTouchDevice } from '../hooks/useGameInput.ts';
 import { useLandscapeLock } from '../hooks/useLandscapeLock.ts';
 import { RotateToLandscapePrompt } from '../components/mobile/RotateToLandscapePrompt.tsx';
+import { SnowballLoadingScreen } from '../components/mobile/SnowballLoadingScreen.tsx';
 import { VirtualJoystick } from '../components/mobile/VirtualJoystick.tsx';
 import { ActionButton } from '../components/mobile/ActionButton.tsx';
 import { MobileGameShell } from '../components/mobile/MobileGameShell.tsx';
@@ -340,6 +344,15 @@ export function SnowballFightArena({
   const [paused, setPaused] = useState(false);
   const [manualControlsOverride, setManualControlsOverride] = useState<boolean | null>(null);
   const showTouchControls = manualControlsOverride ?? isTouchDevice;
+  const [loadState, setLoadState] = useState<{
+    progress: number;
+    stageLabel: string;
+    ready: boolean;
+  }>({
+    progress: 4,
+    stageLabel: 'Preparing the battlefield...',
+    ready: false,
+  });
 
   const [portalModeAbilityIdx, setPortalModeAbilityIdx] = useState<number | null>(null);
   const [skillsDrawerOpen, setSkillsDrawerOpen] = useState(false);
@@ -673,8 +686,9 @@ export function SnowballFightArena({
     let dpr = Math.min(isOnline ? 1.25 : 1.5, window.devicePixelRatio || 1);
 
     const threeMount = threeMountRef.current;
-    const three3d = threeMount ? createSnowball3DRenderer(threeMount) : null;
-    threeUnprojectRef.current = three3d ? (sx, sy) => three3d.unproject(sx, sy) : null;
+    let three3d: Snowball3DRendererHandle | null = null;
+    let cancelled = false;
+    threeUnprojectRef.current = null;
 
     const syncSize = () => {
       viewW = Math.max(320, container.clientWidth);
@@ -4131,12 +4145,119 @@ export function SnowballFightArena({
       rafId = requestAnimationFrame(tick);
     };
 
-    rafId = requestAnimationFrame(tick);
+    setLoadState({ progress: 4, stageLabel: 'Preparing the battlefield...', ready: false });
+
+    const buildInitialSyncState = () => {
+      const players =
+        isOnline && onlineStateRef.current ? onlineStateRef.current.players : localPlayers;
+      const meUid = isOnline && onlineUid ? onlineUid : 'you';
+      const me = players.find((p) => p.uid === meUid) ?? players[0];
+      const isCompact = viewW < 900 || viewH < 560;
+      const initZoom = isCompact
+        ? Math.max(0.76, Math.min(1.16, Math.min(viewW / 630, viewH / 355)))
+        : Math.max(0.8, Math.min(1.12, Math.min(viewW / 1080, viewH / 540)));
+      const camX =
+        isCompact && me
+          ? ARENA_WIDTH * 0.5 + (me.x - ARENA_WIDTH * 0.5) * 0.72
+          : ARENA_WIDTH * 0.5 + ((me?.x ?? ARENA_WIDTH * 0.5) - ARENA_WIDTH * 0.5) * 0.42;
+      const camY =
+        isCompact && me
+          ? ARENA_HEIGHT * 0.5 + (me.y - ARENA_HEIGHT * 0.5) * 0.65
+          : ARENA_HEIGHT * 0.5 + ((me?.y ?? ARENA_HEIGHT * 0.5) - ARENA_HEIGHT * 0.5) * 0.28;
+      cameraRef.current = { x: camX, y: camY, zoom: initZoom };
+      return {
+        camX,
+        camY,
+        zoom: initZoom,
+        viewW,
+        viewH,
+        animTime: 0,
+        players,
+        clones: isOnline ? onlineStateRef.current?.clones ?? [] : [],
+        balls: isOnline ? onlineStateRef.current?.projectiles ?? [] : [],
+        meUid,
+        isOnline,
+        facingAngles: facingAngleMap,
+        throwAnims: throwAnimMap,
+        castAnims: castAnimMap,
+        hitFlashes: hitFlashMap,
+        frozenUntil,
+        cursedUntil,
+        localEffects: {
+          shieldActive: shieldActiveMs > 0 || damageWardMs > 0,
+          blazing: blazingAuraMs > 0,
+          wingsActive: wingsActiveMs > 0,
+          healing: healingSnowMs > 0,
+          dashing: false,
+        },
+        botStyleFor: getCharStyle,
+        activeHeroId: activeHero.id,
+      };
+    };
+
+    const startWorld = async () => {
+      let created: Snowball3DRendererHandle | null = null;
+      if (threeMount) {
+        created = await createSnowball3DRendererAsync(threeMount, {
+          onProgress: (info) => {
+            if (!cancelled) {
+              setLoadState({
+                progress: info.progress,
+                stageLabel: info.stageLabel,
+                ready: false,
+              });
+            }
+          },
+          isCancelled: () => cancelled,
+          initialSyncState: buildInitialSyncState,
+        });
+      }
+
+      if (cancelled) {
+        created?.dispose();
+        return;
+      }
+
+      three3d = created;
+      threeUnprojectRef.current = three3d ? (sx, sy) => three3d!.unproject(sx, sy) : null;
+      syncSize();
+
+      if (!three3d) {
+        // 2D fallback path: still report honest completion after preparing & drawing first frame
+        setLoadState({ progress: 55, stageLabel: 'Loading winter environment...', ready: false });
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        if (cancelled) return;
+      }
+
+      // Render one complete initial frame so both 3D world and crisp 2D overlay are visible on reveal
+      const initPlayers =
+        isOnline && onlineStateRef.current ? onlineStateRef.current.players : localPlayers;
+      const initMeUid = isOnline && onlineUid ? onlineUid : 'you';
+      drawWorld(
+        initPlayers,
+        isOnline ? onlineStateRef.current?.projectiles ?? [] : [],
+        initMeUid,
+        isOnline ? onlineStateRef.current?.zones ?? [] : zones,
+        isOnline ? onlineStateRef.current?.lightningBolts ?? [] : lightningBolts,
+        isOnline ? onlineStateRef.current?.clones ?? [] : [],
+        null
+      );
+
+      if (cancelled) return;
+      setLoadState({ progress: 100, stageLabel: 'Almost ready...', ready: true });
+      lastTs = performance.now();
+      rafId = requestAnimationFrame(tick);
+    };
+
+    void startWorld();
+
     return () => {
+      cancelled = true;
       ro.disconnect();
       cancelAnimationFrame(rafId);
       threeUnprojectRef.current = null;
       three3d?.dispose();
+      three3d = null;
     };
   }, [isOnline, onlineUid, onOnlineInput, modeId, localPlayerName, runKey, gameInput, activeHero, shieldDef]);
 
@@ -4939,10 +5060,18 @@ export function SnowballFightArena({
             </div>
           );
         })()}
-        {/* Shared Portrait Phone Rotate-to-Landscape Overlay */}
+        {/* Dedicated Animated Winter Loading Screen (waits for real 3D assets, characters & shaders) */}
+        <SnowballLoadingScreen
+          progress={loadState.progress}
+          stageLabel={loadState.stageLabel}
+          ready={loadState.ready}
+          modeLabel={modeLabel}
+        />
+        {/* Automatic Portrait Phone Landscape-Only Enforcement Overlay */}
         <RotateToLandscapePrompt
           visible={landscape.isPortraitMobile}
-          onRetryLock={landscape.attemptLandscapeLock}
+          onBack={onExit}
+          backLabel="Leave"
           lockStatus={landscape.lockStatus}
           lockMessage={landscape.lockMessage}
           isLocking={landscape.isLocking}

@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Play, Users, Shield, Coins, Clock } from 'lu
 import { GAMES_REGISTRY } from '../../shared/games/registry.ts';
 import { GameArtwork } from '../components/GameArtwork.tsx';
 import { sfx } from '../games/sfx.ts';
+import { requestSnowballLandscapeNow } from '../hooks/useLandscapeLock.ts';
 import type { AppRoute } from '../components/TopBar.tsx';
 
 interface GamesPageProps {
@@ -108,6 +109,9 @@ export function GamesPage({ onNavigate }: GamesPageProps) {
                 type="button"
                 onClick={() => {
                   sfx.portal();
+                  if (isSnowball) {
+                    void requestSnowballLandscapeNow();
+                  }
                   onNavigate({ page: 'game-detail', slug: game.slug, autoPlay: false });
                 }}
                 className="game-btn-primary px-8 py-3.5 rounded-2xl inline-flex items-center gap-3 text-white font-display text-xl font-bold tracking-wider"
@@ -121,6 +125,7 @@ export function GamesPage({ onNavigate }: GamesPageProps) {
                   type="button"
                   onClick={() => {
                     sfx.click();
+                    void requestSnowballLandscapeNow();
                     onNavigate({ page: 'multiplayer' });
                   }}
                   className="game-btn-evergreen px-6 py-3.5 rounded-2xl inline-flex items-center gap-2 text-white text-sm font-bold uppercase tracking-wider"

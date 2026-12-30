@@ -12,32 +12,25 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
-/** Conservative device tiering for mobile GPUs; avoids expensive desktop settings on phones. */
-export function isMobileDevice(): boolean {
-  return typeof navigator !== 'undefined' &&
-    (navigator.maxTouchPoints > 0 ||
-      (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true));
-}
-
-export function isLowPowerDevice(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const nav = navigator as Navigator & { deviceMemory?: number };
-  const cores = nav.hardwareConcurrency || 4;
-  const memory = nav.deviceMemory || 4;
-  return isMobileDevice() && (memory <= 4 || cores <= 4);
-}
+let cachedSoftwareGl: boolean | null = null;
 
 /** Detects software WebGL renderers (SwiftShader, llvmpipe, etc.) from the GPU string. */
 export function detectSoftwareGl(): boolean {
+  if (cachedSoftwareGl !== null) return cachedSoftwareGl;
   try {
     const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
+    if (!gl) {
+      cachedSoftwareGl = true;
+      return true;
+    }
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param));
     gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    cachedSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    return cachedSoftwareGl;
   } catch {
+    cachedSoftwareGl = true;
     return true;
   }
 }
@@ -56,11 +49,8 @@ export function createPbrRenderer(
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
-  const mobile = isMobileDevice();
-  const lowPower = isSoftwareGl || isLowPowerDevice();
-  const pixelRatio = lowPower ? 1 : mobile ? Math.min(window.devicePixelRatio || 1, 1.25) : Math.min(window.devicePixelRatio || 1, 1.75);
-  renderer.setPixelRatio(pixelRatio);
-  renderer.shadowMap.enabled = !lowPower;
+  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.setSize(Math.max(1, mount.clientWidth), Math.max(1, mount.clientHeight), false);
   renderer.domElement.style.width = '100%';

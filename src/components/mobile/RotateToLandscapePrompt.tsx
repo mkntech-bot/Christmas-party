@@ -1,53 +1,68 @@
-import { useEffect, useState } from 'react';
-import { AlertCircle, Loader2, RotateCw, Smartphone } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Loader2, RotateCw, Smartphone } from 'lucide-react';
 import { sfx } from '../../games/sfx.ts';
 import type { LandscapeLockStatus } from '../../hooks/useLandscapeLock.ts';
 
 interface RotateToLandscapePromptProps {
   visible: boolean;
-  onRetryLock: () => void | Promise<boolean>;
-  onDismiss?: () => void;
+  onBack?: () => void;
+  backLabel?: string;
   lockStatus?: LandscapeLockStatus;
   lockMessage?: string | null;
   isLocking?: boolean;
 }
 
+/**
+ * Fullscreen landscape-enforcement overlay for portrait mobile viewports inside Snowball Fight.
+ * Manual "Switch to Landscape" button is intentionally removed: rotation is requested
+ * automatically on entry and on touch, and this overlay guides players whose device
+ * requires manual rotation (e.g. Portrait Lock enabled or iOS Safari).
+ */
 export function RotateToLandscapePrompt({
   visible,
-  onRetryLock,
-  onDismiss,
+  onBack,
+  backLabel = 'Back',
   lockStatus = 'idle',
   lockMessage = null,
   isLocking = false,
 }: RotateToLandscapePromptProps) {
-  const [dismissed, setDismissed] = useState(false);
+  if (!visible) return null;
 
-  useEffect(() => {
-    if (!visible) setDismissed(false);
-  }, [visible]);
-
-  if (!visible || dismissed) return null;
-
-  const showManualFallback =
+  const showManualGuidance =
     lockStatus === 'manual-required' || lockStatus === 'fullscreen-only' || Boolean(lockMessage);
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#061224]/95 flex flex-col items-center justify-center p-6 text-center gap-5">
-      <div className="relative w-20 h-20 rounded-3xl bg-[#0e2a50] border-2 border-[#7dd3fc] flex items-center justify-center shadow-[0_0_28px_rgba(56,189,248,0.35)]">
-        <Smartphone className="w-10 h-10 text-[#bfe7ff] rotate-90 transition-transform" />
-        <RotateCw className="w-5 h-5 text-[#FFD859] absolute -top-2 -right-2 bg-[#061224] rounded-full p-0.5" />
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Rotate your phone to landscape"
+      className="fixed inset-0 z-[70] bg-[#061224]/98 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center gap-5"
+    >
+      <div className="relative w-24 h-24 rounded-3xl bg-[#0e2a50] border-2 border-[#7dd3fc] flex items-center justify-center shadow-[0_0_32px_rgba(56,189,248,0.38)]">
+        <Smartphone className="w-12 h-12 text-[#bfe7ff] animate-[pulse_2s_ease-in-out_infinite] rotate-90 transition-transform duration-500" />
+        <RotateCw className="w-6 h-6 text-[#FFD859] absolute -top-2 -right-2 bg-[#061224] rounded-full p-0.5 animate-[spin_5s_linear_infinite]" />
       </div>
 
       <div className="space-y-1.5 max-w-xs">
         <h3 className="font-display text-3xl font-bold text-[#FFD859] game-title-shadow">
           Rotate Your Phone
         </h3>
-        <p className="text-xs font-bold text-[#C7D2E2]">
-          Snowball Fight plays in landscape orientation for wider visibility and smoother dual-thumb controls.
+        <p className="text-xs font-bold text-[#C7D2E2] leading-relaxed">
+          Snowball Fight runs strictly in landscape orientation from menu to gameplay.
         </p>
       </div>
 
-      {showManualFallback && (
+      {isLocking && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-[#0e2a50] border border-[#38bdf8]/45 text-xs font-black uppercase tracking-wider text-[#bfe7ff]"
+        >
+          <Loader2 className="w-4 h-4 animate-spin text-[#7dd3fc]" />
+          Rotating to landscape…
+        </div>
+      )}
+
+      {!isLocking && showManualGuidance && (
         <div
           role="status"
           aria-live="polite"
@@ -56,50 +71,29 @@ export function RotateToLandscapePrompt({
           <AlertCircle className="w-4 h-4 text-[#FFD859] shrink-0 mt-0.5" />
           <div className="space-y-1">
             <p className="text-[11px] font-black uppercase tracking-wider text-[#FFD859]">
-              Manual Rotation Needed
+              Turn Your Phone Sideways
             </p>
             <p className="text-xs font-semibold leading-snug text-[#E2E8F0]">
               {lockMessage ??
-                'Automatic rotation is not available in this browser. Turn off Portrait Lock / enable Auto-Rotate, then turn your phone sideways.'}
+                'Automatic rotation is unavailable here. Turn off Portrait Lock / enable Auto-Rotate, then hold your phone sideways.'}
             </p>
           </div>
         </div>
       )}
 
-      <div className="flex flex-col gap-2.5 w-full max-w-[260px]">
-        <button
-          type="button"
-          disabled={isLocking}
-          onClick={() => {
-            // Call synchronously inside the user tap so fullscreen + orientation lock retain gesture activation.
-            void onRetryLock();
-            sfx.click();
-          }}
-          className="game-btn-blue w-full py-3 rounded-2xl border-2 border-[#93c5fd] text-xs font-black uppercase tracking-wider text-white inline-flex items-center justify-center gap-2 disabled:opacity-70"
-        >
-          {isLocking ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              Switching…
-            </>
-          ) : (
-            <>
-              <RotateCw className="w-4 h-4" />
-              {showManualFallback ? 'Try Landscape Again' : 'Switch to Landscape'}
-            </>
-          )}
-        </button>
+      {onBack && (
         <button
           type="button"
           onClick={() => {
-            setDismissed(true);
-            onDismiss?.();
+            sfx.back();
+            onBack();
           }}
-          className="py-2 rounded-xl text-[11px] font-black uppercase tracking-wider text-[#94a3b8] hover:text-white"
+          className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[11px] font-black uppercase tracking-wider text-[#94a3b8] hover:text-white border border-white/10 hover:border-white/25 transition-colors"
         >
-          Continue Anyway
+          <ArrowLeft className="w-3.5 h-3.5" />
+          {backLabel}
         </button>
-      </div>
+      )}
     </div>
   );
 }

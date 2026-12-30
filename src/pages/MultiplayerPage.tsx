@@ -6,7 +6,7 @@ import { PrivateRoomLobby } from '../components/PrivateRoomLobby.tsx';
 import { SnowballFightArena } from '../games/SnowballFightArena.tsx';
 import { ChristmasMiniGames } from '../games/ChristmasMiniGames.tsx';
 import { useGameSocket } from '../hooks/useGameSocket.ts';
-import { useLandscapeLock } from '../hooks/useLandscapeLock.ts';
+import { requestSnowballLandscapeNow, useLandscapeLock } from '../hooks/useLandscapeLock.ts';
 import { RotateToLandscapePrompt } from '../components/mobile/RotateToLandscapePrompt.tsx';
 import { useAuth } from '../contexts/AuthContext.tsx';
 import { usePlayerProgress } from '../contexts/PlayerProgressContext.tsx';
@@ -211,7 +211,8 @@ export function MultiplayerPage({
         />
         <RotateToLandscapePrompt
           visible={landscape.isPortraitMobile}
-          onRetryLock={landscape.attemptLandscapeLock}
+          onBack={() => onNavigate({ page: 'home' })}
+          backLabel="Back Home"
           lockStatus={landscape.lockStatus}
           lockMessage={landscape.lockMessage}
           isLocking={landscape.isLocking}
@@ -251,6 +252,9 @@ export function MultiplayerPage({
                 type="button"
                 onClick={() => {
                   sfx.portal();
+                  if (slug === 'snowball-fight-arena') {
+                    void requestSnowballLandscapeNow();
+                  }
                   setSelectedSlug(slug);
                   setHasPickedGame(true);
                 }}
@@ -374,7 +378,11 @@ export function MultiplayerPage({
       />
       <RotateToLandscapePrompt
         visible={landscape.isPortraitMobile}
-        onRetryLock={landscape.attemptLandscapeLock}
+        onBack={() => {
+          if (socket.room) socket.leaveRoom();
+          setHasPickedGame(false);
+        }}
+        backLabel="Back"
         lockStatus={landscape.lockStatus}
         lockMessage={landscape.lockMessage}
         isLocking={landscape.isLocking}

@@ -22,12 +22,11 @@ import {
   createWaterPondPbrTextures,
   createWoodPbrTextures,
   detectSoftwareGl,
-  isLowPowerDevice,
-  isMobileDevice,
   disposeObject3D,
   mulberry32,
 } from './threePbrKit.ts';
 import { buildWinterCastle, buildWinterForest } from './snowballWinterLandmarks.ts';
+import { getCachedPbrTextures, getCachedSingleTexture } from './snowballTextureCache.ts';
 
 const SCALE = 0.04; // 1040px -> 41.6m, 600px -> 24.0m
 const BLOCK_HEIGHT = 48;
@@ -75,6 +74,17 @@ export interface Snowball3DSyncState {
   activeHeroId: string;
 }
 
+export interface Snowball3DLoadProgress {
+  progress: number; // 0..100 genuine completed stage progress
+  stageLabel: string;
+}
+
+export interface Snowball3DCreateOptions {
+  onProgress?: (info: Snowball3DLoadProgress) => void;
+  isCancelled?: () => boolean;
+  initialSyncState?: () => Snowball3DSyncState | null;
+}
+
 export interface Snowball3DRendererHandle {
   isSoftwareGl: boolean;
   resize: (w: number, h: number) => void;
@@ -83,6 +93,26 @@ export interface Snowball3DRendererHandle {
   unproject: (sx: number, sy: number) => { x: number; y: number };
   syncFrame: (state: Snowball3DSyncState) => void;
   dispose: () => void;
+}
+
+function yieldToBrowserFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const t = window.setTimeout(done, 40);
+      requestAnimationFrame(() => {
+        window.clearTimeout(t);
+        done();
+      });
+    } else {
+      window.setTimeout(resolve, 16);
+    }
+  });
 }
 
 interface ActorRig {
@@ -777,9 +807,28 @@ function buildCompositeBotRig(
   };
 }
 
-export function createSnowball3DRenderer(mount: HTMLElement): Snowball3DRendererHandle | null {
-  const isMobile = isMobileDevice();
-  const isSoftwareGl = detectSoftwareGl() || isLowPowerDevice();
+/**
+ * Asynchronously initializes the complete 3D Snowball Fight world in frame-yielding stages,
+ * reporting genuine measurable loading progress across sky, textures, terrain, castle, trees,
+ * decorations, characters, shader compilation, and first rendered frame.
+ */
+export async function createSnowball3DRendererAsync(
+  mount: HTMLElement,
+  opts: Snowball3DCreateOptions = {}
+): Promise<Snowball3DRendererHandle | null> {
+  const { onProgress, isCancelled, initialSyncState } = opts;
+  const aborted = () => Boolean(isCancelled?.());
+  const report = (progress: number, stageLabel: string) => {
+    if (!aborted()) {
+      onProgress?.({ progress: Math.max(0, Math.min(100, progress)), stageLabel });
+    }
+  };
+
+  report(4, 'Preparing the battlefield...');
+  await yieldToBrowserFrame();
+  if (aborted()) return null;
+
+  const isSoftwareGl = detectSoftwareGl();
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = createPbrRenderer(mount, isSoftwareGl, false);
@@ -790,11 +839,22 @@ export function createSnowball3DRenderer(mount: HTMLElement): Snowball3DRenderer
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   const scene = new THREE.Scene();
 
-  // Procedural HDRI Sky + true PMREM environment reflection map
-  const hdri = createProceduralHdriSky(renderer, 'winter');
-  scene.environment = hdri.envTexture;
-  scene.add(hdri.skyMesh);
-  scene.fog = new THREE.FogExp2(hdri.fogColor.getHex(), 0.0072);
+  const cleanupPartial = (disposables: Array<(() => void) | undefined>) => {
+    for (const fn of disposables) {
+      try {
+        fn?.();
+      } catch {
+        // Ignore partial cleanup errors
+      }
+    }
+    disposeObject3D(scene);
+    renderer.dispose();
+    if (renderer.domElement.parentNode === mount) {
+      mount.removeChild(renderer.domElement);
+    }
+  };
+
+  const pendingDisposables: Array<() => void> = [];
 
   const initW = Math.max(320, mount.clientWidth);
   const initH = Math.max(320, mount.clientHeight);
@@ -808,7 +868,7 @@ export function createSnowball3DRenderer(mount: HTMLElement): Snowball3DRenderer
   sunLight.position.set(-22, 34, 24);
   if (!isSoftwareGl) {
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
+    sunLight.shadow.mapSize.set(2048, 2048);
     sunLight.shadow.camera.near = 6;
     sunLight.shadow.camera.far = 96;
     const d = 32;
@@ -826,14 +886,71 @@ export function createSnowball3DRenderer(mount: HTMLElement): Snowball3DRenderer
   rimLight.position.set(24, 18, -28);
   scene.add(rimLight);
 
-  // Paired PBR textures
-  const iceTex = createIceTilePbrTextures(9, 5, maxAniso);
-  const woodTex = createWoodPbrTextures('#8c5128', '#42220c', 1, 1, maxAniso);
-  const goldTex = createGoldGiftPbrTextures(1, 1, maxAniso);
-  const pondTex = createWaterPondPbrTextures(2, 2, maxAniso);
-  const snowTex = createSnowPbrTextures(16, 16, maxAniso);
-  const metalTex = createMetalBrushedPbrTextures('#f1f5f9', 1, 1, maxAniso);
-  const shadowTex = createContactShadowTexture();
+  report(10, 'Preparing the battlefield...');
+  await yieldToBrowserFrame();
+  if (aborted()) {
+    cleanupPartial(pendingDisposables);
+    return null;
+  }
+
+  // Procedural HDRI Sky + true PMREM environment reflection map
+  const hdri = createProceduralHdriSky(renderer, 'winter');
+  pendingDisposables.push(() => hdri.dispose());
+  scene.environment = hdri.envTexture;
+  scene.add(hdri.skyMesh);
+  scene.fog = new THREE.FogExp2(hdri.fogColor.getHex(), 0.0072);
+
+  report(20, 'Loading winter environment...');
+  await yieldToBrowserFrame();
+  if (aborted()) {
+    cleanupPartial(pendingDisposables);
+    return null;
+  }
+
+  // Paired PBR textures (cached CPU canvases across matches for instant Android replays)
+  const iceTex = getCachedPbrTextures('arena:ice-tile', 9, 5, maxAniso, () =>
+    createIceTilePbrTextures(9, 5, maxAniso)
+  );
+  const woodTex = getCachedPbrTextures('arena:wood-crate', 1, 1, maxAniso, () =>
+    createWoodPbrTextures('#8c5128', '#42220c', 1, 1, maxAniso)
+  );
+  const goldTex = getCachedPbrTextures('arena:gold-gift', 1, 1, maxAniso, () =>
+    createGoldGiftPbrTextures(1, 1, maxAniso)
+  );
+  pendingDisposables.push(() => iceTex.dispose(), () => woodTex.dispose(), () => goldTex.dispose());
+
+  report(28, 'Loading winter environment...');
+  await yieldToBrowserFrame();
+  if (aborted()) {
+    cleanupPartial(pendingDisposables);
+    return null;
+  }
+
+  const pondTex = getCachedPbrTextures('arena:water-pond', 2, 2, maxAniso, () =>
+    createWaterPondPbrTextures(2, 2, maxAniso)
+  );
+  const snowTex = getCachedPbrTextures('arena:snow-ground', 16, 16, maxAniso, () =>
+    createSnowPbrTextures(16, 16, maxAniso)
+  );
+  const metalTex = getCachedPbrTextures('arena:metal-brushed', 1, 1, maxAniso, () =>
+    createMetalBrushedPbrTextures('#f1f5f9', 1, 1, maxAniso)
+  );
+  const shadowTex = getCachedSingleTexture('arena:contact-shadow', true, () =>
+    createContactShadowTexture()
+  );
+  pendingDisposables.push(
+    () => pondTex.dispose(),
+    () => snowTex.dispose(),
+    () => metalTex.dispose(),
+    () => shadowTex.dispose()
+  );
+
+  report(36, 'Loading winter environment...');
+  await yieldToBrowserFrame();
+  if (aborted()) {
+    cleanupPartial(pendingDisposables);
+    return null;
+  }
 
   const arenaW = ARENA_WIDTH * SCALE;
   const arenaD = ARENA_HEIGHT * SCALE;
@@ -1044,6 +1161,13 @@ export function createSnowball3DRenderer(mount: HTMLElement): Snowball3DRenderer
     scene.add(g);
   });
 
+  report(50, 'Building the winter castle...');
+  await yieldToBrowserFrame();
+  if (aborted()) {
+    cleanupPartial(pendingDisposables);
+    return null;
+  }
+
   // Far horizon upgraded 3D Winter Castle (exact original position & footprint)
   const winterCastle = buildWinterCastle({
     arenaD,
@@ -1052,7 +1176,15 @@ export function createSnowball3DRenderer(mount: HTMLElement): Snowball3DRenderer
     maxAniso,
     isSoftwareGl,
   });
+  pendingDisposables.push(() => winterCastle.dispose());
   scene.add(winterCastle.group);
+
+  report(64, 'Growing the winter forest...');
+  await yieldToBrowserFrame();
+  if (aborted()) {
+    cleanupPartial(pendingDisposables);
+    return null;
+  }
 
   // ── PROCEDURAL INSTANCING (InstancedMesh) ──────────────────────────────────
   const rng = mulberry32(202512);
@@ -1067,7 +1199,15 @@ export function createSnowball3DRenderer(mount: HTMLElement): Snowball3DRenderer
     maxAniso,
     isSoftwareGl,
   });
+  pendingDisposables.push(() => winterForest.dispose());
   scene.add(winterForest.group);
+
+  report(78, 'Placing arena decorations...');
+  await yieldToBrowserFrame();
+  if (aborted()) {
+    cleanupPartial(pendingDisposables);
+    return null;
+  }
 
   // 2. Instanced Faceted Frost Crystals & Boulders (90 instances)
   const crystalCount = 90;
@@ -1410,13 +1550,46 @@ export function createSnowball3DRenderer(mount: HTMLElement): Snowball3DRenderer
     renderer.render(scene, camera);
   };
 
-  if (!isSoftwareGl && !isMobile) {
+  report(88, 'Preparing characters...');
+  await yieldToBrowserFrame();
+  if (aborted()) {
+    cleanupPartial(pendingDisposables);
+    return null;
+  }
+
+  // Pre-build initial player/bot rigs & warm camera framing BEFORE compiling shaders
+  // so no character pops in invisible or stalls on the first frame of gameplay.
+  const seedState = initialSyncState?.() ?? null;
+  if (seedState) {
+    syncFrame(seedState);
+  } else {
+    updateCamera(ARENA_WIDTH * 0.5, ARENA_HEIGHT * 0.5, 1, initW, initH);
+  }
+
+  report(95, 'Almost ready...');
+  await yieldToBrowserFrame();
+  if (aborted()) {
+    cleanupPartial(pendingDisposables);
+    return null;
+  }
+
+  if (!isSoftwareGl) {
     try {
       renderer.compile(scene, camera);
     } catch {
       // Ignore compile warm-up issues on exotic drivers
     }
   }
+
+  // Render the complete warm-up frame so GPU buffers/textures are uploaded before reveal.
+  renderer.render(scene, camera);
+  await yieldToBrowserFrame();
+  if (aborted()) {
+    cleanupPartial(pendingDisposables);
+    return null;
+  }
+
+  report(100, 'Almost ready...');
 
   return {
     isSoftwareGl,
