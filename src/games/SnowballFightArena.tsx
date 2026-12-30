@@ -348,10 +348,12 @@ export function SnowballFightArena({
     progress: number;
     stageLabel: string;
     ready: boolean;
+    failed: boolean;
   }>({
     progress: 4,
     stageLabel: 'Preparing the battlefield...',
     ready: false,
+    failed: false,
   });
 
   const [portalModeAbilityIdx, setPortalModeAbilityIdx] = useState<number | null>(null);
@@ -4196,57 +4198,70 @@ export function SnowballFightArena({
     };
 
     const startWorld = async () => {
-      let created: Snowball3DRendererHandle | null = null;
-      if (threeMount) {
-        created = await createSnowball3DRendererAsync(threeMount, {
+      try {
+        if (!threeMount) {
+          throw new Error('The 3D game surface could not be created.');
+        }
+        const created = await createSnowball3DRendererAsync(threeMount, {
           onProgress: (info) => {
             if (!cancelled) {
               setLoadState({
                 progress: info.progress,
                 stageLabel: info.stageLabel,
                 ready: false,
+                failed: false,
               });
             }
           },
           isCancelled: () => cancelled,
           initialSyncState: buildInitialSyncState,
         });
-      }
 
-      if (cancelled) {
-        created?.dispose();
-        return;
-      }
+        if (cancelled) {
+          created?.dispose();
+          return;
+        }
+        if (!created) {
+          throw new Error('The 3D renderer could not start. Check WebGL support and available device memory.');
+        }
 
-      three3d = created;
-      threeUnprojectRef.current = three3d ? (sx, sy) => three3d!.unproject(sx, sy) : null;
-      syncSize();
+        three3d = created;
+        threeUnprojectRef.current = (sx, sy) => three3d!.unproject(sx, sy);
+        syncSize();
 
-      if (!three3d) {
-        // 2D fallback path: still report honest completion after preparing & drawing first frame
-        setLoadState({ progress: 55, stageLabel: 'Loading winter environment...', ready: false });
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        // Draw one complete initial frame only after the 3D renderer and its first GPU frame are ready.
+        const initPlayers =
+          isOnline && onlineStateRef.current ? onlineStateRef.current.players : localPlayers;
+        const initMeUid = isOnline && onlineUid ? onlineUid : 'you';
+        drawWorld(
+          initPlayers,
+          isOnline ? onlineStateRef.current?.projectiles ?? [] : [],
+          initMeUid,
+          isOnline ? onlineStateRef.current?.zones ?? [] : zones,
+          isOnline ? onlineStateRef.current?.lightningBolts ?? [] : lightningBolts,
+          isOnline ? onlineStateRef.current?.clones ?? [] : [],
+          null
+        );
+
         if (cancelled) return;
+        setLoadState({
+          progress: 100,
+          stageLabel: 'Almost ready...',
+          ready: true,
+          failed: false,
+        });
+        lastTs = performance.now();
+        rafId = requestAnimationFrame(tick);
+      } catch (error) {
+        if (cancelled) return;
+        console.error('[Snowball Fight] 3D world failed to load:', error);
+        setLoadState({
+          progress: 0,
+          stageLabel: 'The 3D battlefield could not be loaded',
+          ready: false,
+          failed: true,
+        });
       }
-
-      // Render one complete initial frame so both 3D world and crisp 2D overlay are visible on reveal
-      const initPlayers =
-        isOnline && onlineStateRef.current ? onlineStateRef.current.players : localPlayers;
-      const initMeUid = isOnline && onlineUid ? onlineUid : 'you';
-      drawWorld(
-        initPlayers,
-        isOnline ? onlineStateRef.current?.projectiles ?? [] : [],
-        initMeUid,
-        isOnline ? onlineStateRef.current?.zones ?? [] : zones,
-        isOnline ? onlineStateRef.current?.lightningBolts ?? [] : lightningBolts,
-        isOnline ? onlineStateRef.current?.clones ?? [] : [],
-        null
-      );
-
-      if (cancelled) return;
-      setLoadState({ progress: 100, stageLabel: 'Almost ready...', ready: true });
-      lastTs = performance.now();
-      rafId = requestAnimationFrame(tick);
     };
 
     void startWorld();
@@ -5065,6 +5080,16 @@ export function SnowballFightArena({
           progress={loadState.progress}
           stageLabel={loadState.stageLabel}
           ready={loadState.ready}
+          failed={loadState.failed}
+          onRetry={() => {
+            setLoadState({
+              progress: 4,
+              stageLabel: 'Preparing the battlefield...',
+              ready: false,
+              failed: false,
+            });
+            setRunKey((key) => key + 1);
+          }}
           modeLabel={modeLabel}
         />
         {/* Automatic Portrait Phone Landscape-Only Enforcement Overlay */}
