@@ -149,7 +149,7 @@ export const SNOWBALL_SHOP_ITEMS: SnowballShopItemDef[] = [
     id: 'shield',
     name: 'Frost Shield',
     price: 150,
-    description: 'Consumable energy barrier that blocks incoming snowballs for 3.5s (1 shield per activation).',
+    description: 'Consumable energy barrier that blocks up to 4 shots for 3.5s (1 shield per activation).',
     cooldownMs: 14000,
     durationMs: 3500,
     accentColor: '#38bdf8',

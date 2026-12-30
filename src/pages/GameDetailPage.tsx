@@ -579,31 +579,6 @@ export function GameDetailPage({
               </div>
             </div>
 
-            <div className="space-y-1.5 max-h-[210px] overflow-y-auto pr-1">
-              {previewChar.abilities.map((ab, idx) => (
-                <div
-                  key={ab.id}
-                  className="game-slot-card rounded-xl px-3 py-2 flex items-start gap-2.5"
-                >
-                  <span
-                    className="w-5 h-5 rounded-md text-[10px] font-black flex items-center justify-center shrink-0 text-[#091529] mt-0.5"
-                    style={{ background: ab.color }}
-                  >
-                    {idx + 1}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-black text-[#FFF8E8] truncate">{ab.name}</p>
-                      <span className="text-[9px] font-mono font-bold text-[#A9BCD9] shrink-0">
-                        {ab.configurable ? 'TBD' : `${Math.round(ab.cooldownMs / 1000)}s`}
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-[#A9BCD9] leading-snug">{ab.description}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-
             <button
               type="button"
               onClick={() => handleBuyOrSelectChar(previewChar.id)}

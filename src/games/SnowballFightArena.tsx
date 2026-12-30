@@ -731,6 +731,7 @@ export function SnowballFightArena({
     let shieldCdMs = 0;
     let shieldActiveMs = 0;
     let prevShieldActiveMs = 0;
+    let shieldHitsLeft = 0;
     let localReloadMs = 0;
     let bladeTickMs = 0;
     let wingsActiveMs = 0;
@@ -2896,6 +2897,7 @@ export function SnowballFightArena({
           prevShieldActiveMs = shieldActiveMs;
           shieldActiveMs = Math.max(0, shieldActiveMs - dt * 1000);
           if (prevShieldActiveMs > 0 && shieldActiveMs === 0) {
+            shieldHitsLeft = 0;
             sfx.shieldBreak();
             vfx.spawnIceShatter(me.x, me.y);
           }
@@ -3012,6 +3014,7 @@ export function SnowballFightArena({
             if (localShieldCount > 0 && shieldCdMs <= 0 && me.alive) {
               localShieldCount -= 1;
               shieldActiveMs = shieldDef.durationMs;
+              shieldHitsLeft = 4;
               shieldCdMs = shieldDef.cooldownMs;
               castAnimMap.set(me.uid, 1);
               vfx.spawnBurst('shield-pop', me.x, me.y, 48, '#7dd3fc', '#ffffff', 0.36);
@@ -3973,10 +3976,21 @@ export function SnowballFightArena({
                 hit = true;
                 const blockedByShield = target.uid === 'you' && shieldActiveMs > 0;
                 if (blockedByShield) {
-                  vfx.spawnBurst('shield-pop', target.x, target.y, 44, '#7dd3fc', '#ffffff', 0.32);
-                  spawnPuffs(target.x, target.y, 'ice', 6);
-                  popups.push({ x: target.x, y: target.y - 38, text: 'BLOCKED', color: '#7dd3fc', life: 0.7 });
-                  sfx.flip();
+                  shieldHitsLeft = Math.max(0, shieldHitsLeft - 1);
+                  if (shieldHitsLeft <= 0) {
+                    shieldActiveMs = 0;
+                    prevShieldActiveMs = 0;
+                    vfx.spawnIceShatter(target.x, target.y);
+                    vfx.spawnBurst('shield-pop', target.x, target.y, 58, '#7dd3fc', '#ffffff', 0.4);
+                    spawnPuffs(target.x, target.y, 'ice', 10);
+                    popups.push({ x: target.x, y: target.y - 40, text: 'SHIELD BROKEN!', color: '#93c5fd', life: 0.9 });
+                    sfx.shieldBreak();
+                  } else {
+                    vfx.spawnBurst('shield-pop', target.x, target.y, 44, '#7dd3fc', '#ffffff', 0.32);
+                    spawnPuffs(target.x, target.y, 'ice', 6);
+                    popups.push({ x: target.x, y: target.y - 38, text: `BLOCKED (${shieldHitsLeft})`, color: '#7dd3fc', life: 0.7 });
+                    sfx.flip();
+                  }
                   break;
                 }
 

@@ -36,6 +36,7 @@ interface PlayerRuntime {
   abilityCooldownsMs: number[];
   shieldCooldownMs: number;
   shieldActiveMs: number;
+  shieldHitsLeft: number;
   wardActiveMs: number;
   wingsActiveMs: number;
   wingsTickMs: number;
@@ -184,6 +185,7 @@ export class SnowballArenaEngine {
         abilityCooldownsMs: hero.abilities.map((a) => (a.chargeBased ? a.cooldownMs : 0)),
         shieldCooldownMs: 0,
         shieldActiveMs: 0,
+        shieldHitsLeft: 0,
         wardActiveMs: 0,
         wingsActiveMs: 0,
         wingsTickMs: 0,
@@ -289,7 +291,13 @@ export class SnowballArenaEngine {
     if (!target.state.alive) return false;
 
     if (!opts?.ignoreShield && target.shieldActiveMs > 0) {
-      this.emitEvent(target.state.x, target.state.y - 38, 'BLOCKED', '#7dd3fc', 'flip');
+      target.shieldHitsLeft = Math.max(0, target.shieldHitsLeft - 1);
+      if (target.shieldHitsLeft <= 0) {
+        target.shieldActiveMs = 0;
+        this.emitEvent(target.state.x, target.state.y - 40, 'SHIELD BROKEN!', '#93c5fd', 'shield_break');
+      } else {
+        this.emitEvent(target.state.x, target.state.y - 38, `BLOCKED (${target.shieldHitsLeft})`, '#7dd3fc', 'flip');
+      }
       return false;
     }
 
@@ -336,6 +344,7 @@ export class SnowballArenaEngine {
     rt.wingsActiveMs = 0;
     rt.wingsTickMs = 0;
     rt.shieldActiveMs = 0;
+    rt.shieldHitsLeft = 0;
     rt.reloadRemainingMs = 0;
     rt.state.reloading = false;
     rt.state.reloadRemainingMs = 0;
@@ -430,6 +439,7 @@ export class SnowballArenaEngine {
     rt.state.shieldCount = remaining;
     rt.state.shieldOwned = remaining > 0;
     rt.shieldActiveMs = SHIELD_DEF.durationMs;
+    rt.shieldHitsLeft = 4;
     rt.shieldCooldownMs = SHIELD_DEF.cooldownMs;
     this.emitEvent(rt.state.x, rt.state.y - 44, 'SHIELD!', '#7dd3fc', 'bell', {
       shieldConsumed: { uid, remaining },
@@ -783,6 +793,7 @@ export class SnowballArenaEngine {
       const prevShieldActiveMs = rt.shieldActiveMs;
       rt.shieldActiveMs = Math.max(0, rt.shieldActiveMs - dtMs);
       if (prevShieldActiveMs > 0 && rt.shieldActiveMs === 0) {
+        rt.shieldHitsLeft = 0;
         this.emitEvent(p.x, p.y - 38, 'SHIELD END', '#93c5fd', 'shield_break');
       }
       rt.wardActiveMs = Math.max(0, rt.wardActiveMs - dtMs);
