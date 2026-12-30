@@ -702,7 +702,7 @@ export function SnowballFightArena({
     let screenFlash = 0;
     let decoyClone: DecoyClone | null = null;
     const abilityCdMs = activeHero.abilities.map((a) => (a.chargeBased ? a.cooldownMs : 0));
-    let localShieldCount = initialShieldCount;
+    let localShieldCount = effectiveShieldCountRef.current;
     let shieldCdMs = 0;
     let shieldActiveMs = 0;
     let prevShieldActiveMs = 0;
@@ -3988,7 +3988,7 @@ export function SnowballFightArena({
       ro.disconnect();
       cancelAnimationFrame(rafId);
     };
-  }, [isOnline, onlineUid, onOnlineInput, modeId, localPlayerName, runKey, gameInput, activeHero, initialShieldCount, shieldDef]);
+  }, [isOnline, onlineUid, onOnlineInput, modeId, localPlayerName, runKey, gameInput, activeHero, shieldDef]);
 
   const updatePointerTarget = (e: PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
