@@ -95,6 +95,15 @@ export interface Snowball3DRendererHandle {
   dispose: () => void;
 }
 
+function isMobileGraphicsDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.innerWidth < 900 ||
+    window.matchMedia('(pointer: coarse)').matches ||
+    navigator.maxTouchPoints > 0
+  );
+}
+
 function yieldToBrowserFrame(): Promise<void> {
   return new Promise((resolve) => {
     if (typeof requestAnimationFrame === 'function') {
@@ -829,6 +838,7 @@ export async function createSnowball3DRendererAsync(
   if (aborted()) return null;
 
   const isSoftwareGl = detectSoftwareGl();
+  const isMobileDevice = isMobileGraphicsDevice();
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = createPbrRenderer(mount, isSoftwareGl, false);
@@ -868,7 +878,9 @@ export async function createSnowball3DRendererAsync(
   sunLight.position.set(-22, 34, 24);
   if (!isSoftwareGl) {
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(2048, 2048);
+    // Keep mobile shadow maps lighter to reduce GPU memory pressure and frame-time spikes.
+    const shadowResolution = isMobileDevice ? 1024 : 2048;
+    sunLight.shadow.mapSize.set(shadowResolution, shadowResolution);
     sunLight.shadow.camera.near = 6;
     sunLight.shadow.camera.far = 96;
     const d = 32;
@@ -1573,11 +1585,13 @@ export async function createSnowball3DRendererAsync(
     return null;
   }
 
-  if (!isSoftwareGl) {
+  // Explicit shader pre-compilation can stall lower-end mobile GPUs. The first warm-up
+  // render below still compiles and uploads the visible scene before the loading screen closes.
+  if (!isSoftwareGl && !isMobileDevice) {
     try {
       renderer.compile(scene, camera);
     } catch {
-      // Ignore compile warm-up issues on exotic drivers
+      // The warm-up render below remains the final readiness check.
     }
   }
 
