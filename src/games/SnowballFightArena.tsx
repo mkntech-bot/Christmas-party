@@ -2750,7 +2750,8 @@ export function SnowballFightArena({
           const renderSnapshots = onlineRenderSnapshotsRef.current;
           const previousSnapshot = renderSnapshots.previous;
           const currentSnapshot = renderSnapshots.current;
-          const blend = Math.max(0, Math.min(1, (performance.now() - renderSnapshots.receivedAt) / 50));
+          const snapshotElapsedMs = Math.max(0, Math.min(50, performance.now() - renderSnapshots.receivedAt));
+          const blend = snapshotElapsedMs / 50;
           const previousPlayersByUid = new Map(
             (previousSnapshot && previousSnapshot.matchId === snap.matchId ? previousSnapshot.players : []).map((p) => [p.uid, p] as const)
           );
@@ -2758,12 +2759,41 @@ export function SnowballFightArena({
             currentSnapshot && currentSnapshot.matchId === snap.matchId
               ? currentSnapshot.players.map((player) => {
                 const previous = previousPlayersByUid.get(player.uid);
-                const resolvedAim =
-                  player.uid === onlineUid
-                    ? aimAngle
-                    : previous
-                      ? lerpAngle(previous.aimAngle, player.aimAngle, blend)
-                      : player.aimAngle;
+                const isLocalPlayer = player.uid === onlineUid;
+                const resolvedAim = isLocalPlayer
+                  ? aimAngle
+                  : previous
+                    ? lerpAngle(previous.aimAngle, player.aimAngle, blend)
+                    : player.aimAngle;
+
+                // Remote players are interpolated between server snapshots. The local player
+                // is predicted from the latest authoritative position so their controls do not
+                // feel one server tick (50ms) behind. Use the live joystick value so releasing
+                // it stops the local visual immediately instead of coasting on stale velocity.
+                if (isLocalPlayer) {
+                  const moveLength = Math.hypot(input.moveX, input.moveY);
+                  const isMoving = moveLength > 0.12 && player.alive;
+                  const moveScale = moveLength > 1 ? 1 / moveLength : 1;
+                  const speedMultiplier =
+                    myHeroDef.speedMultiplier *
+                    (player.effects?.wingsActive ? 1.48 : 1) *
+                    (player.effects?.cursed ? 0.52 : 1) *
+                    (player.effects?.slowed ? 0.58 : 1);
+                  const velocityX = isMoving
+                    ? input.moveX * moveScale * 240 * speedMultiplier
+                    : 0;
+                  const velocityY = isMoving
+                    ? input.moveY * moveScale * 240 * speedMultiplier
+                    : 0;
+                  const predictionSeconds = snapshotElapsedMs / 1000;
+                  return {
+                    ...player,
+                    x: Math.max(19, Math.min(960 - 19, player.x + velocityX * predictionSeconds)),
+                    y: Math.max(19, Math.min(560 - 19, player.y + velocityY * predictionSeconds)),
+                    aimAngle: resolvedAim,
+                  };
+                }
+
                 if (!previous) return { ...player, aimAngle: resolvedAim };
                 return {
                   ...player,
