@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
+import * as THREE from 'three';
 import {
   RotateCcw,
   Coins,
@@ -13,6 +14,20 @@ import { useGameInput, useIsTouchDevice } from '../hooks/useGameInput.ts';
 import { MobileGameShell } from '../components/mobile/MobileGameShell.tsx';
 import { ActionButton } from '../components/mobile/ActionButton.tsx';
 import { getRunnerTool, type RunnerToolId } from '../../shared/runnerTools.ts';
+import {
+  createContactShadowTexture,
+  createKentePbrTextures,
+  createMetalBrushedPbrTextures,
+  createPbrRenderer,
+  createProceduralHdriSky,
+  createSandRoadPbrTextures,
+  createSavannaGrassPbrTextures,
+  createWoodPbrTextures,
+  detectSoftwareGl,
+  disposeObject3D,
+  mulberry32,
+  scheduleAfterDraw,
+} from './threePbrKit.ts';
 
 interface RunnerProps {
   selectedToolId?: RunnerToolId;
@@ -35,13 +50,298 @@ const CHARACTERS: CharacterSkin[] = [
   { id: 'zuri', name: 'Zuri', unlockBest: 900, coat: '#FFB82E', scarf: '#2194F0', accent: '#FFF6D1' },
 ];
 
+const LANE_X = [-3.0, 0, 3.0];
+const _dummy = new THREE.Object3D();
+const _color = new THREE.Color();
+
+function buildRunnerTool3D(
+  toolId: RunnerToolId,
+  primaryHex: string,
+  accentHex: string
+): THREE.Group {
+  const g = new THREE.Group();
+  if (toolId === 'bare-hands') return g;
+
+  const primMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(primaryHex),
+    roughness: toolId === 'golden-drumstick' ? 0.18 : 0.42,
+    metalness: toolId === 'golden-drumstick' || toolId === 'festive-spear' ? 0.86 : 0.12,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.08,
+  });
+  const accMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(accentHex),
+    roughness: 0.22,
+    metalness: 0.78,
+    clearcoat: 1.0,
+    emissive: toolId === 'festive-spear' ? new THREE.Color(accentHex) : new THREE.Color(0x000000),
+    emissiveIntensity: toolId === 'festive-spear' ? 0.65 : 0,
+  });
+
+  if (toolId === 'wooden-spoon') {
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.95, 7), primMat);
+    handle.position.y = 0.45;
+    const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), primMat);
+    bowl.scale.set(1.0, 1.35, 0.45);
+    bowl.position.y = 0.98;
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.018, 6, 10), accMat);
+    band.rotation.x = Math.PI / 2;
+    band.position.y = 0.72;
+    g.add(handle, bowl, band);
+  } else if (toolId === 'calabash') {
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), primMat);
+    body.scale.set(1, 0.85, 1);
+    body.position.y = 0.28;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, 0.2, 8), primMat);
+    neck.position.y = 0.5;
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.03, 6, 14), accMat);
+    strap.rotation.x = Math.PI / 2;
+    strap.position.y = 0.28;
+    g.add(body, neck, strap);
+  } else if (toolId === 'kente-fan') {
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.5, 6), accMat);
+    stick.position.y = 0.22;
+    const fan = new THREE.Mesh(new THREE.CircleGeometry(0.36, 12, 0.2, Math.PI - 0.4), primMat);
+    fan.position.y = 0.42;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.025, 6, 14, Math.PI - 0.4), accMat);
+    rim.rotation.z = 0.2;
+    rim.position.y = 0.42;
+    g.add(stick, fan, rim);
+  } else if (toolId === 'golden-drumstick') {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.92, 8), primMat);
+    shaft.position.y = 0.42;
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), accMat);
+    tip.position.y = 0.92;
+    g.add(shaft, tip);
+  } else if (toolId === 'festive-spear') {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 1.45, 8), primMat);
+    pole.position.y = 0.58;
+    const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), accMat);
+    head.scale.set(0.8, 1.65, 0.4);
+    head.position.y = 1.42;
+    g.add(pole, head);
+  }
+  return g;
+}
+
+function buildRunnerHeroModel(
+  skin: CharacterSkin,
+  toolId: RunnerToolId,
+  toolPrimary: string,
+  toolAccent: string,
+  shadowTex: THREE.CanvasTexture,
+  isSoftwareGl: boolean
+) {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+
+  const coatMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(skin.coat),
+    roughness: 0.36,
+    metalness: 0.14,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.14,
+  });
+  const scarfMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(skin.scarf),
+    roughness: 0.72,
+    metalness: 0.08,
+    sheen: 0.55,
+    sheenColor: new THREE.Color(skin.accent),
+  });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.78 });
+  const shoeMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf8fafc,
+    roughness: 0.35,
+    clearcoat: 0.8,
+  });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0x6b4229, roughness: 0.82 });
+  const hatMat = new THREE.MeshPhysicalMaterial({
+    color: 0xef4444,
+    roughness: 0.58,
+    clearcoat: 0.3,
+  });
+  const pomMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 });
+
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.1, 2.1),
+    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.6 })
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.03;
+  root.add(shadow);
+
+  const makeLeg = (side: -1 | 1) => {
+    const g = new THREE.Group();
+    g.position.set(side * 0.24, 0.76, 0);
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.13, 0.44, 8), pantsMat);
+    thigh.position.y = -0.22;
+    thigh.castShadow = !isSoftwareGl;
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.11, 0.32, 8), pantsMat);
+    shin.position.y = -0.5;
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.19, 0.48), shoeMat);
+    shoe.position.set(0, -0.66, -0.09);
+    shoe.castShadow = !isSoftwareGl;
+    g.add(thigh, shin, shoe);
+    return g;
+  };
+  const leftLeg = makeLeg(-1);
+  const rightLeg = makeLeg(1);
+  body.add(leftLeg, rightLeg);
+
+  // Sculpted torso jacket with collar & belt
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 0.92, 10), coatMat);
+  torso.position.y = 1.24;
+  torso.scale.set(1.06, 1, 0.78);
+  torso.castShadow = !isSoftwareGl;
+  body.add(torso);
+
+  const belt = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.38, 0.38, 0.12, 10),
+    new THREE.MeshPhysicalMaterial({ color: 0xf59e0b, metalness: 0.88, roughness: 0.22, clearcoat: 0.9 })
+  );
+  belt.position.y = 0.86;
+  belt.scale.set(1.08, 1, 0.82);
+  body.add(belt);
+
+  // Neck scarf ring + fluttering trailing tail
+  const scarfRing = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.1, 8, 14), scarfMat);
+  scarfRing.rotation.x = Math.PI / 2;
+  scarfRing.position.y = 1.66;
+  body.add(scarfRing);
+
+  const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.08, 0.95), scarfMat);
+  scarfTail.position.set(0.22, 1.56, 0.56);
+  scarfTail.rotation.y = 0.18;
+  body.add(scarfTail);
+
+  const makeArm = (side: -1 | 1, withTool: boolean) => {
+    const g = new THREE.Group();
+    g.position.set(side * 0.52, 1.54, 0);
+    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), coatMat);
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.48, 8), coatMat);
+    sleeve.position.y = -0.26;
+    sleeve.castShadow = !isSoftwareGl;
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), skinMat);
+    hand.position.y = -0.54;
+    g.add(shoulder, sleeve, hand);
+
+    if (withTool) {
+      const tool = buildRunnerTool3D(toolId, toolPrimary, toolAccent);
+      tool.position.set(0, -0.56, -0.1);
+      tool.rotation.x = -0.9;
+      g.add(tool);
+    }
+    return g;
+  };
+  const leftArm = makeArm(-1, false);
+  const rightArm = makeArm(1, true);
+  body.add(leftArm, rightArm);
+
+  // Head + Santa hat + pom-pom
+  const head = new THREE.Group();
+  head.position.set(0, 2.04, 0);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 12), skinMat);
+  skull.castShadow = !isSoftwareGl;
+  const hatBrim = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.09, 8, 16), pomMat);
+  hatBrim.rotation.x = Math.PI / 2;
+  hatBrim.position.y = 0.24;
+  const hatCone = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.58, 10), hatMat);
+  hatCone.position.set(0, 0.52, 0.08);
+  hatCone.rotation.x = 0.28;
+  const pom = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), pomMat);
+  pom.position.set(0, 0.78, 0.22);
+  head.add(skull, hatBrim, hatCone, pom);
+  body.add(head);
+
+  return { root, body, leftLeg, rightLeg, leftArm, rightArm, scarfTail, shadow };
+}
+
+function buildHolidayChickenModel(shadowTex: THREE.CanvasTexture, isSoftwareGl: boolean) {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+
+  const featherMat = new THREE.MeshPhysicalMaterial({
+    color: 0xfffbeb,
+    roughness: 0.72,
+    sheen: 0.6,
+    sheenColor: 0xfef3c7,
+  });
+  const tailMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.68 });
+  const combMat = new THREE.MeshPhysicalMaterial({ color: 0xef4444, roughness: 0.3, clearcoat: 0.8 });
+  const beakMat = new THREE.MeshPhysicalMaterial({ color: 0xf97316, roughness: 0.32, clearcoat: 0.7 });
+
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.3, 1.3),
+    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.5 })
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.03;
+  root.add(shadow);
+
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.46, 12, 10), featherMat);
+  torso.scale.set(0.92, 0.88, 1.15);
+  torso.position.y = 0.68;
+  torso.castShadow = !isSoftwareGl;
+  body.add(torso);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), featherMat);
+  head.position.set(0, 1.12, -0.34);
+  body.add(head);
+
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.24, 6), beakMat);
+  beak.rotation.x = -Math.PI / 2;
+  beak.position.set(0, 1.08, -0.64);
+  body.add(beak);
+
+  for (let i = 0; i < 3; i++) {
+    const comb = new THREE.Mesh(new THREE.SphereGeometry(0.09 + (i === 1 ? 0.025 : 0), 8, 6), combMat);
+    comb.position.set(0, 1.38 + (i === 1 ? 0.05 : 0), -0.44 + i * 0.12);
+    body.add(comb);
+  }
+
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.48, 6), tailMat);
+  tail.position.set(0, 0.86, 0.56);
+  tail.rotation.x = 0.68;
+  body.add(tail);
+
+  const makeWing = (side: -1 | 1) => {
+    const g = new THREE.Group();
+    g.position.set(side * 0.4, 0.72, 0);
+    const w = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.52), tailMat);
+    w.position.x = side * 0.12;
+    g.add(w);
+    return g;
+  };
+  const leftWing = makeWing(-1);
+  const rightWing = makeWing(1);
+  body.add(leftWing, rightWing);
+
+  const makeLeg = (side: -1 | 1) => {
+    const g = new THREE.Group();
+    g.position.set(side * 0.16, 0.36, 0);
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.36, 6), beakMat);
+    stick.position.y = -0.18;
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.24), beakMat);
+    foot.position.set(0, -0.34, -0.05);
+    g.add(stick, foot);
+    return g;
+  };
+  const leftLeg = makeLeg(-1);
+  const rightLeg = makeLeg(1);
+  body.add(leftLeg, rightLeg);
+
+  return { root, body, leftWing, rightWing, leftLeg, rightLeg };
+}
+
 export function AfricanChristmasRunner({
   selectedToolId = 'bare-hands',
   onMatchEnd,
   onExit,
 }: RunnerProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mountRef = useRef<HTMLDivElement | null>(null);
   const isTouchDevice = useIsTouchDevice();
   const activeTool = getRunnerTool(selectedToolId);
   const onMatchEndRef = useRef(onMatchEnd);
@@ -105,508 +405,373 @@ export function AfricanChristmasRunner({
   }, []);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const container = containerRef.current;
-    if (!canvas || !container) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const mount = mountRef.current;
+    if (!mount) return;
 
-    let W = Math.max(320, container.clientWidth);
-    let H = Math.max(320, container.clientHeight);
-    let dpr = Math.min(2, window.devicePixelRatio || 1);
+    const isSoftwareGl = detectSoftwareGl();
+    const renderer = createPbrRenderer(mount, isSoftwareGl, false);
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const scene = new THREE.Scene();
 
-    const syncSize = () => {
-      W = Math.max(320, container.clientWidth);
-      H = Math.max(320, container.clientHeight);
-      dpr = Math.min(2, window.devicePixelRatio || 1);
-      canvas.width = Math.round(W * dpr);
-      canvas.height = Math.round(H * dpr);
+    // Procedural Savanna Coastal HDRI Sky + true PMREM reflections
+    const hdri = createProceduralHdriSky(renderer, 'savanna');
+    scene.environment = hdri.envTexture;
+    scene.add(hdri.skyMesh);
+    scene.fog = new THREE.FogExp2(hdri.fogColor.getHex(), 0.0115);
+
+    const W = Math.max(320, mount.clientWidth);
+    const H = Math.max(320, mount.clientHeight);
+    const camera = new THREE.PerspectiveCamera(50, W / H, 0.4, 280);
+    camera.position.set(0, 5.4, 8.8);
+    camera.lookAt(0, 1.5, -14);
+
+    // Warm golden African sunlight + cool sky / warm sand Hemisphere fill + rim light
+    const hemi = new THREE.HemisphereLight(0xaadfff, 0xc49450, 1.05);
+    scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfff1cc, 2.45);
+    sun.position.set(14, 24, 16);
+    if (!isSoftwareGl) {
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(2048, 2048);
+      sun.shadow.camera.near = 2;
+      sun.shadow.camera.far = 90;
+      const d = 26;
+      sun.shadow.camera.left = -d;
+      sun.shadow.camera.right = d;
+      sun.shadow.camera.top = d;
+      sun.shadow.camera.bottom = -d;
+      sun.shadow.bias = -0.0005;
+      sun.shadow.normalBias = 0.03;
+      sun.shadow.radius = 3.2;
+    }
+    scene.add(sun);
+
+    const rim = new THREE.DirectionalLight(0xffcf88, 0.85);
+    rim.position.set(-14, 10, -24);
+    scene.add(rim);
+
+    // Paired PBR texture library
+    const roadTex = createSandRoadPbrTextures(2, 18, maxAniso);
+    const grassTex = createSavannaGrassPbrTextures(22, 22, maxAniso);
+    const kenteTex = createKentePbrTextures(2, 1, maxAniso);
+    const woodTex = createWoodPbrTextures('#8a4b20', '#45200a', 1, 1, maxAniso);
+    const metalTex = createMetalBrushedPbrTextures('#ffd44a', 1, 1, maxAniso);
+    const shadowTex = createContactShadowTexture();
+
+    // Extended savanna ground plane
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: grassTex.map,
+      roughnessMap: grassTex.roughnessMap,
+      bumpMap: grassTex.bumpMap,
+      bumpScale: 0.14,
+      roughness: 0.9,
+      metalness: 0.02,
+    });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(240, 260), groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(0, -0.05, -80);
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Boulevard sandy-gold cobble road
+    const roadMat = new THREE.MeshPhysicalMaterial({
+      map: roadTex.map,
+      roughnessMap: roadTex.roughnessMap,
+      bumpMap: roadTex.bumpMap,
+      bumpScale: 0.08,
+      roughness: 0.68,
+      metalness: 0.04,
+      clearcoat: 0.25,
+      clearcoatRoughness: 0.45,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(10.6, 220), roadMat);
+    road.rotation.x = -Math.PI / 2;
+    road.position.set(0, 0, -78);
+    road.receiveShadow = true;
+    scene.add(road);
+
+    // Lane dividers
+    const stripeMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const stripeGeo = new THREE.PlaneGeometry(0.18, 2.2);
+    const stripeCount = 34;
+    const stripes = new THREE.InstancedMesh(stripeGeo, stripeMat, stripeCount);
+    stripes.frustumCulled = false;
+    scene.add(stripes);
+
+    // Clearcoat lacquered cart materials + Kente arch materials
+    const cartRedMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe63946,
+      roughness: 0.24,
+      metalness: 0.14,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.07,
+      envMapIntensity: 1.4,
+    });
+    const woodMat = new THREE.MeshStandardMaterial({
+      map: woodTex.map,
+      roughnessMap: woodTex.roughnessMap,
+      bumpMap: woodTex.bumpMap,
+      bumpScale: 0.08,
+      roughness: 0.85,
+    });
+    const goldMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffcf40,
+      map: metalTex.map,
+      roughnessMap: metalTex.roughnessMap,
+      metalness: 0.94,
+      roughness: 0.18,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 1.5,
+    });
+    const kenteMat = new THREE.MeshPhysicalMaterial({
+      map: kenteTex.map,
+      roughnessMap: kenteTex.roughnessMap,
+      bumpMap: kenteTex.bumpMap,
+      bumpScale: 0.06,
+      roughness: 0.64,
+      metalness: 0.14,
+      sheen: 0.45,
+      sheenColor: new THREE.Color('#fde047'),
+    });
+
+    // Reusable 3D builder for street carts
+    const buildCart3D = () => {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.05, 1.55), cartRedMat);
+      body.position.y = 0.92;
+      body.castShadow = !isSoftwareGl;
+      body.receiveShadow = true;
+      g.add(body);
+
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(2.42, 0.2, 1.62), goldMat);
+      trim.position.y = 1.24;
+      g.add(trim);
+
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.18, 1.75), woodMat);
+      canopy.position.y = 1.52;
+      canopy.castShadow = !isSoftwareGl;
+      g.add(canopy);
+
+      const wheelGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.16, 12);
+      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x3b1f0e, roughness: 0.88 });
+      const hubGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.2, 8);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-0.55, 0.55]) {
+          const w = new THREE.Mesh(wheelGeo, wheelMat);
+          w.rotation.z = Math.PI / 2;
+          w.position.set(sx * 1.18, 0.4, sz);
+          const hub = new THREE.Mesh(hubGeo, goldMat);
+          hub.rotation.z = Math.PI / 2;
+          hub.position.set(sx * 1.18, 0.4, sz);
+          g.add(w, hub);
+        }
+      }
+      return g;
     };
-    syncSize();
-    const ro = new ResizeObserver(syncSize);
-    ro.observe(container);
 
-    const isPlaying = gameState === 'playing';
-    let laneIdx = 1;
-    let lanePos = 1; // smooth 0..2
-    let jumpZ = 0;
-    let jumpVel = 0;
-    let slideTimer = 0;
-    let speed = 340;
-    let distance = 0;
-    let coins = 0;
-    let spawnTimer = 0.9;
-    let coinTimer = 0.45;
-    let bgScroll = 0;
-    let animTime = 0;
-    let lastTs = performance.now();
-    let rafId = 0;
-    let alive = true;
-    let lastStatPush = 0;
+    // Reusable 3D builder for overhead Kente arch
+    const buildBanner3D = () => {
+      const g = new THREE.Group();
+      const postGeo = new THREE.CylinderGeometry(0.13, 0.16, 3.6, 8);
+      for (const side of [-1, 1]) {
+        const post = new THREE.Mesh(postGeo, woodMat);
+        post.position.set(side * 1.32, 1.8, 0);
+        post.castShadow = !isSoftwareGl;
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.19, 8, 6), goldMat);
+        cap.position.set(side * 1.32, 3.65, 0);
+        g.add(post, cap);
+      }
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.1, 0.18), kenteMat);
+      panel.position.set(0, 2.85, 0);
+      panel.castShadow = !isSoftwareGl;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.18, 0.24), goldMat);
+      bar.position.set(0, 2.25, 0);
+      g.add(panel, bar);
+      return g;
+    };
 
+    // Festive roadside coastal palms (composite curved trunks + frond crowns + holiday bulbs!)
+    const palmGroups: { group: THREE.Group; z: number }[] = [];
+    const palmBarkMat = new THREE.MeshStandardMaterial({
+      map: woodTex.map,
+      roughness: 0.9,
+      metalness: 0.02,
+    });
+    const frondMat = new THREE.MeshStandardMaterial({
+      color: 0x1e9e44,
+      roughness: 0.65,
+      side: THREE.DoubleSide,
+    });
+    const bulbMats = [
+      new THREE.MeshBasicMaterial({ color: 0xffe46b }),
+      new THREE.MeshBasicMaterial({ color: 0xff6b70 }),
+    ];
+
+    for (let i = 0; i < 10; i++) {
+      const pz = 4 - i * 11;
+      for (const dir of [-1, 1]) {
+        const palm = new THREE.Group();
+        const curve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(dir * 0.45, 2.8, 0),
+          new THREE.Vector3(dir * 0.85, 5.4, 0),
+        ]);
+        const trunk = new THREE.Mesh(new THREE.TubeGeometry(curve, 8, 0.24, 6, false), palmBarkMat);
+        trunk.castShadow = !isSoftwareGl;
+        palm.add(trunk);
+
+        const crown = new THREE.Group();
+        crown.position.set(dir * 0.85, 5.4, 0);
+        for (let f = 0; f < 6; f++) {
+          const ang = (f / 6) * Math.PI * 2;
+          const frond = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.8, 4), frondMat);
+          frond.rotation.z = Math.PI * 0.62;
+          frond.rotation.y = ang;
+          frond.position.set(Math.cos(ang) * 1.15, 0.05, Math.sin(ang) * 1.15);
+          crown.add(frond);
+        }
+        palm.add(crown);
+
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), bulbMats[i % 2]);
+        bulb.position.set(dir * 0.45, 3.2, 0.24);
+        palm.add(bulb);
+
+        palm.position.set(dir * 6.9, 0, pz);
+        scene.add(palm);
+        palmGroups.push({ group: palm, z: pz });
+      }
+    }
+
+    // ── PROCEDURAL INSTANCING (Grass tufts, curb cobblestones, golden breeze motes) ──
+    const rng = mulberry32(202612);
+    const tuftCount = 130;
+    const tuftGeo = new THREE.ConeGeometry(0.26, 0.85, 5);
+    const tuftMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86 });
+    const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
+    const tuftSeeds = new Float32Array(tuftCount * 3);
+    for (let i = 0; i < tuftCount; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      tuftSeeds[i * 3] = side * (6.2 + rng() * 16);
+      tuftSeeds[i * 3 + 1] = 6 - rng() * 116;
+      tuftSeeds[i * 3 + 2] = 0.65 + rng() * 0.85;
+      _color.setHSL(0.3 + (rng() - 0.5) * 0.08, 0.58 + rng() * 0.2, 0.34 + rng() * 0.16);
+      tufts.setColorAt(i, _color);
+    }
+    tufts.frustumCulled = false;
+    if (tufts.instanceColor) tufts.instanceColor.needsUpdate = true;
+    scene.add(tufts);
+
+    const curbCount = 80;
+    const curbGeo = new THREE.BoxGeometry(0.45, 0.24, 1.15);
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0xc29248, roughness: 0.78 });
+    const curbs = new THREE.InstancedMesh(curbGeo, curbMat, curbCount);
+    curbs.frustumCulled = false;
+    scene.add(curbs);
+
+    const moteCount = 90;
+    const moteGeo = new THREE.OctahedronGeometry(0.1, 0);
+    const moteMat = new THREE.MeshBasicMaterial({ color: 0xffe494, transparent: true, opacity: 0.72 });
+    const motes = new THREE.InstancedMesh(moteGeo, moteMat, moteCount);
+    const moteSeeds = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      moteSeeds[i * 3] = (rng() - 0.5) * 26;
+      moteSeeds[i * 3 + 1] = 0.8 + rng() * 8;
+      moteSeeds[i * 3 + 2] = 6 - rng() * 64;
+    }
+    motes.frustumCulled = false;
+    scene.add(motes);
+
+    // Distant sculpted savanna hills / baobab silhouettes along horizon
+    const hillMat = new THREE.MeshStandardMaterial({ color: 0x2c8c42, roughness: 0.92 });
+    for (let i = 0; i < 7; i++) {
+      const hill = new THREE.Mesh(new THREE.SphereGeometry(14 + (i % 3) * 5, 16, 10), hillMat);
+      hill.scale.set(1.6, 0.48, 0.9);
+      hill.position.set(-60 + i * 20, -2, -108 - (i % 2) * 18);
+      scene.add(hill);
+    }
+
+    // Hero runner & Holiday Chicken 3D composite models
+    const heroRig = buildRunnerHeroModel(
+      skin,
+      activeTool.id,
+      activeTool.primaryColor,
+      activeTool.accentColor,
+      shadowTex,
+      isSoftwareGl
+    );
+    scene.add(heroRig.root);
+
+    const chickenRig = buildHolidayChickenModel(shadowTex, isSoftwareGl);
+    scene.add(chickenRig.root);
+
+    // Dynamic obstacle & coin pools
     interface Obs {
+      id: number;
       lane: number;
       z: number;
       kind: 'cart' | 'banner';
+      mesh: THREE.Group;
     }
     interface CoinItem {
+      id: number;
       lane: number;
       z: number;
+      mesh: THREE.Group;
     }
+    const coinGeoDisc = new THREE.CylinderGeometry(0.46, 0.46, 0.14, 16);
+    const coinGeoRim = new THREE.TorusGeometry(0.46, 0.06, 8, 16);
+    const makeCoin3D = () => {
+      const g = new THREE.Group();
+      const disc = new THREE.Mesh(coinGeoDisc, goldMat);
+      disc.rotation.x = Math.PI / 2;
+      const rimMesh = new THREE.Mesh(coinGeoRim, goldMat);
+      g.add(disc, rimMesh);
+      return g;
+    };
 
     const obstacles: Obs[] = [];
     const coinItems: CoinItem[] = [];
+    let nextId = 1;
 
-    const horizonY = () => H * 0.34;
-    const nearY = () => H * 0.84;
+    const isPlaying = gameState === 'playing';
+    let laneIdx = 1;
+    let lanePos = 1;
+    let jumpY = 0;
+    let jumpVel = 0;
+    let slideTimer = 0;
+    let speed = 22; // meters/sec
+    let distance = 0;
+    let coins = 0;
+    let spawnTimer = 0.85;
+    let coinTimer = 0.4;
+    let worldScroll = 0;
+    let animTime = 0;
+    let lastTs = performance.now();
+    let frameId = 0;
+    let alive = true;
+    let lastStatPush = 0;
 
-    const laneScreenPos = (laneFloat: number, z: number) => {
-      const t = 1 - Math.min(1, z / 900);
-      const hy = horizonY();
-      const ny = nearY();
-      const y = hy + (ny - hy) * (t * t * 0.72 + t * 0.28);
-      const roadHalfNear = Math.min(W * 0.46, 360);
-      const roadHalfFar = Math.min(W * 0.14, 95);
-      const roadHalf = roadHalfFar + (roadHalfNear - roadHalfFar) * t;
-      const offset = (laneFloat - 1) * 0.64;
-      const x = W / 2 + offset * roadHalf;
-      return { x, y, scale: 0.32 + 0.78 * t };
+    const syncSize = () => {
+      const nw = Math.max(320, mount.clientWidth);
+      const nh = Math.max(320, mount.clientHeight);
+      camera.aspect = nw / nh;
+      camera.updateProjectionMatrix();
+      renderer.setSize(nw, nh, false);
     };
-
-    const drawScene = () => {
-      ctx.save();
-      ctx.scale(dpr, dpr);
-
-      const hy = horizonY();
-      const roadHalfNear = Math.min(W * 0.46, 360);
-      const roadHalfFar = Math.min(W * 0.14, 95);
-
-      // Bright joyful coastal sky
-      const sky = ctx.createLinearGradient(0, 0, 0, hy + 20);
-      sky.addColorStop(0, '#1FA5FF');
-      sky.addColorStop(0.65, '#68D8FF');
-      sky.addColorStop(1, '#FFE69C');
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, W, hy + 24);
-
-      // Fluffy cartoon clouds
-      ctx.fillStyle = 'rgba(255,255,255,0.88)';
-      for (const [cx, cy, cs] of [
-        [W * 0.18, hy * 0.36, 1],
-        [W * 0.82, hy * 0.44, 0.9],
-        [W * 0.52, hy * 0.25, 0.75],
-      ]) {
-        ctx.beginPath();
-        ctx.arc(cx - 22 * cs, cy, 18 * cs, 0, Math.PI * 2);
-        ctx.arc(cx, cy - 10 * cs, 24 * cs, 0, Math.PI * 2);
-        ctx.arc(cx + 24 * cs, cy, 18 * cs, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Warm sunny orb
-      ctx.fillStyle = '#FFE46B';
-      ctx.strokeStyle = '#FFF6C8';
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.arc(W / 2, hy - 6, 38, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Bright tropical turf sides
-      ctx.fillStyle = '#38C25B';
-      ctx.fillRect(0, hy, W, H - hy);
-
-      // Extruded sunlit sandy-gold boulevard road
-      ctx.fillStyle = '#FFE194';
-      ctx.strokeStyle = '#9C621C';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(W / 2 - roadHalfFar, hy);
-      ctx.lineTo(W / 2 + roadHalfFar, hy);
-      ctx.lineTo(W / 2 + roadHalfNear, H + 8);
-      ctx.lineTo(W / 2 - roadHalfNear, H + 8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Dashed bright lane stripes
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
-      ctx.lineWidth = 4;
-      ctx.setLineDash([18, 16]);
-      for (const offset of [-0.32, 0.32]) {
-        ctx.beginPath();
-        ctx.moveTo(W / 2 + roadHalfFar * offset, hy);
-        ctx.lineTo(W / 2 + roadHalfNear * offset, H);
-        ctx.stroke();
-      }
-      ctx.setLineDash([]);
-
-      // Festive palm trees strung with glowing holiday bulbs
-      for (let i = 0; i < 6; i++) {
-        const z = (i * 155 - bgScroll + 930) % 930;
-        const t = 1 - z / 930;
-        const py = hy + (H - hy + 20) * (t * t * 0.72 + t * 0.28);
-        const roadHalf = roadHalfFar + (roadHalfNear - roadHalfFar) * t;
-        for (const dir of [-1, 1]) {
-          const px = W / 2 + dir * (roadHalf + 26 + 34 * t);
-          const treeH = 44 + 88 * t;
-          ctx.strokeStyle = '#6E3E16';
-          ctx.lineWidth = 5 + 7 * t;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(px, py);
-          ctx.lineTo(px + dir * 10 * t, py - treeH);
-          ctx.stroke();
-
-          ctx.fillStyle = '#26AD4B';
-          ctx.strokeStyle = '#145D28';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.ellipse(px + dir * 10 * t, py - treeH, 20 + 22 * t, 9 + 8 * t, dir * 0.22, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = i % 2 === 0 ? '#FFE46B' : '#FF6B70';
-          ctx.beginPath();
-          ctx.arc(px + dir * 4 * t, py - treeH * 0.56, 3 + 3 * t, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-
-      // Coins
-      for (const c of coinItems) {
-        const pos = laneScreenPos(c.lane, c.z);
-        ctx.fillStyle = '#FFC926';
-        ctx.strokeStyle = '#7A4200';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y - 26 * pos.scale, 14 * pos.scale, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#FFF7B8';
-        ctx.beginPath();
-        ctx.arc(pos.x - 3 * pos.scale, pos.y - 29 * pos.scale, 4 * pos.scale, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Obstacles (chunky 3D outlined street carts & overhead Kente arches)
-      for (const obs of [...obstacles].sort((a, b) => b.z - a.z)) {
-        const pos = laneScreenPos(obs.lane, obs.z);
-        if (obs.kind === 'cart') {
-          const w = 96 * pos.scale;
-          const h = 52 * pos.scale;
-          ctx.fillStyle = 'rgba(72,42,8,0.22)';
-          ctx.beginPath();
-          ctx.ellipse(pos.x, pos.y + 4, w * 0.52, 9 * pos.scale, 0, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.fillStyle = '#FF4D57';
-          ctx.strokeStyle = '#66141A';
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.roundRect(pos.x - w / 2, pos.y - h, w, h, 10 * pos.scale);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#FFE05C';
-          ctx.fillRect(pos.x - w / 2 + 4, pos.y - h + 8 * pos.scale, w - 8, 9 * pos.scale);
-        } else {
-          const w = 118 * pos.scale;
-          ctx.strokeStyle = '#124024';
-          ctx.fillStyle = '#25B864';
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.roundRect(pos.x - w / 2, pos.y - 102 * pos.scale, w, 34 * pos.scale, 7 * pos.scale);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#FFD43B';
-          ctx.fillRect(pos.x - w / 2 + 4, pos.y - 78 * pos.scale, w - 8, 8 * pos.scale);
-          ctx.strokeStyle = '#FFFFFF';
-          ctx.lineWidth = 4 * pos.scale;
-          ctx.beginPath();
-          ctx.moveTo(pos.x - w / 2 + 4, pos.y - 100 * pos.scale);
-          ctx.lineTo(pos.x - w / 2 + 4, pos.y);
-          ctx.moveTo(pos.x + w / 2 - 4, pos.y - 100 * pos.scale);
-          ctx.lineTo(pos.x + w / 2 - 4, pos.y);
-          ctx.stroke();
-        }
-      }
-
-      // Cute animated Holiday Chicken being chased ahead on the boulevard!
-      const chickenLane = 1 + Math.sin(animTime * 1.15) * 0.92;
-      const chickenZ = 215 + Math.sin(animTime * 2.2) * 18;
-      const cPos = laneScreenPos(chickenLane, chickenZ);
-      const cScale = Math.max(0.75, cPos.scale * 1.12);
-      const cBob = Math.abs(Math.sin(animTime * 18)) * 8 * cScale;
-      const cFlap = Math.sin(animTime * 24) * 0.4;
-      const cLeg = Math.sin(animTime * 18) * 6 * cScale;
-      ctx.save();
-      ctx.translate(cPos.x, cPos.y);
-      // Chicken shadow
-      ctx.fillStyle = 'rgba(72,42,8,0.25)';
-      ctx.beginPath();
-      ctx.ellipse(0, 4 * cScale, 16 * cScale, 5.5 * cScale, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.translate(0, -cBob);
-      // Running legs
-      ctx.strokeStyle = '#ea580c';
-      ctx.lineWidth = 3 * cScale;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-4 * cScale, -10 * cScale);
-      ctx.lineTo(-4 * cScale - cLeg * 0.6, 2 * cScale);
-      ctx.moveTo(4 * cScale, -10 * cScale);
-      ctx.lineTo(4 * cScale + cLeg * 0.6, 2 * cScale);
-      ctx.stroke();
-      // Flapping wings
-      ctx.save();
-      ctx.rotate(-0.2 + cFlap);
-      ctx.fillStyle = '#fef3c7';
-      ctx.strokeStyle = '#78350f';
-      ctx.lineWidth = 2.2 * cScale;
-      ctx.beginPath();
-      ctx.ellipse(-15 * cScale, -19 * cScale, 8 * cScale, 5 * cScale, -0.3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-      ctx.save();
-      ctx.rotate(0.2 - cFlap);
-      ctx.fillStyle = '#fef3c7';
-      ctx.strokeStyle = '#78350f';
-      ctx.lineWidth = 2.2 * cScale;
-      ctx.beginPath();
-      ctx.ellipse(15 * cScale, -19 * cScale, 8 * cScale, 5 * cScale, 0.3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-      // Plump tail feathers
-      ctx.fillStyle = '#f59e0b';
-      ctx.beginPath();
-      ctx.arc(0, -14 * cScale, 9 * cScale, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // Body
-      ctx.fillStyle = '#fffdf7';
-      ctx.strokeStyle = '#78350f';
-      ctx.lineWidth = 2.4 * cScale;
-      ctx.beginPath();
-      ctx.ellipse(0, -21 * cScale, 14 * cScale, 12.5 * cScale, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // Bright red comb
-      ctx.fillStyle = '#ef4444';
-      ctx.beginPath();
-      ctx.arc(-3 * cScale, -35 * cScale, 4 * cScale, 0, Math.PI * 2);
-      ctx.arc(2 * cScale, -36.5 * cScale, 4.5 * cScale, 0, Math.PI * 2);
-      ctx.arc(7 * cScale, -34 * cScale, 3.8 * cScale, 0, Math.PI * 2);
-      ctx.fill();
-      // Cute tail tuft / beak accent
-      ctx.fillStyle = '#f97316';
-      ctx.beginPath();
-      ctx.moveTo(0, -27 * cScale);
-      ctx.lineTo(5 * cScale, -24 * cScale);
-      ctx.lineTo(-5 * cScale, -24 * cScale);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-
-      // Articulated running cartoon character chasing the chicken!
-      const pPos = laneScreenPos(lanePos, 45);
-      const strideFreq = 12 + (speed - 340) * 0.015;
-      const runPhase = animTime * strideFreq;
-      const isRunning = isPlaying && jumpZ <= 1 && slideTimer <= 0;
-      const bob = isRunning ? Math.abs(Math.sin(runPhase)) * 8 : 0;
-      const legSwing = isRunning ? Math.sin(runPhase) * 14 : jumpZ > 1 ? 10 : 0;
-      const armSwing = isRunning ? Math.cos(runPhase) * 14 : 0;
-      const torsoLean = isPlaying ? 0.14 : 0;
-      const pY = pPos.y - jumpZ - bob;
-      const pH = slideTimer > 0 ? 30 : 48;
-
-      // Ground contact shadow
-      ctx.fillStyle = 'rgba(72,42,8,0.28)';
-      ctx.beginPath();
-      ctx.ellipse(pPos.x, pPos.y + 6, 26, 9, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.save();
-      ctx.translate(pPos.x, pY);
-      ctx.rotate(torsoLean);
-
-      // Alternating Running Legs + Shoes (behind/below torso)
-      const drawLeg = (xOff: number, lift: number, back: boolean) => {
-        ctx.strokeStyle = '#122238';
-        ctx.lineWidth = 3;
-        ctx.fillStyle = back ? '#1e3a5f' : '#2563eb';
-        ctx.beginPath();
-        ctx.roundRect(xOff - 5.5, -18 - Math.max(0, lift) * 0.65, 11, 20 - Math.max(0, lift) * 0.35, 5);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#f8fafc';
-        ctx.beginPath();
-        ctx.roundRect(xOff - 7, -3 - Math.max(0, lift) * 0.9, 14, 8, 4);
-        ctx.fill();
-        ctx.stroke();
-      };
-      if (slideTimer > 0) {
-        drawLeg(-14, 4, true);
-        drawLeg(12, 8, false);
-      } else {
-        drawLeg(-9, legSwing, legSwing < 0);
-        drawLeg(9, -legSwing, legSwing >= 0);
-      }
-
-      // Left swinging arm
-      ctx.save();
-      ctx.translate(-21, -pH + 10);
-      ctx.rotate((armSwing * 0.04) - 0.15);
-      ctx.fillStyle = skin.coat;
-      ctx.strokeStyle = '#122238';
-      ctx.lineWidth = 2.8;
-      ctx.beginPath();
-      ctx.roundRect(-5, 0, 10, 22, 5);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#6B4229';
-      ctx.beginPath();
-      ctx.arc(0, 24, 5.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-
-      // Torso jacket
-      ctx.fillStyle = skin.coat;
-      ctx.strokeStyle = '#122238';
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.roundRect(-19, -pH - 12, 38, pH - 2, 13);
-      ctx.fill();
-      ctx.stroke();
-
-      // Fluttering scarf tail synced with speed!
-      const scarfWave = Math.sin(animTime * 16) * 6;
-      ctx.fillStyle = skin.scarf;
-      ctx.beginPath();
-      ctx.roundRect(-24, -pH - 2, 48, 9, 4.5);
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(14, -pH + 2);
-      ctx.quadraticCurveTo(32, -pH + 10 + scarfWave, 42, -pH + 18 + scarfWave * 0.7);
-      ctx.lineTo(35, -pH + 24 + scarfWave * 0.7);
-      ctx.quadraticCurveTo(25, -pH + 16 + scarfWave, 10, -pH + 6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Right swinging arm + Equipped Runner Tool visibly in hand!
-      ctx.save();
-      ctx.translate(21, -pH + 10);
-      ctx.rotate((-armSwing * 0.04) - 0.35);
-      ctx.fillStyle = skin.coat;
-      ctx.strokeStyle = '#122238';
-      ctx.lineWidth = 2.8;
-      ctx.beginPath();
-      ctx.roundRect(-5, 0, 10, 22, 5);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#6B4229';
-      ctx.beginPath();
-      ctx.arc(0, 24, 5.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Render equipped Runner Tool right in the runner's hand!
-      if (activeTool.id !== 'bare-hands') {
-        ctx.save();
-        ctx.translate(2, 22);
-        ctx.rotate(-0.65);
-        if (activeTool.id === 'wooden-spoon') {
-          ctx.fillStyle = activeTool.primaryColor;
-          ctx.strokeStyle = '#3b1c06';
-          ctx.lineWidth = 2;
-          ctx.fillRect(-2.5, -24, 5, 24);
-          ctx.beginPath();
-          ctx.ellipse(0, -28, 7, 10, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        } else if (activeTool.id === 'calabash') {
-          ctx.fillStyle = activeTool.primaryColor;
-          ctx.strokeStyle = '#451a03';
-          ctx.lineWidth = 2.2;
-          ctx.beginPath();
-          ctx.arc(0, -10, 10, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = activeTool.accentColor;
-          ctx.fillRect(-9, -12, 18, 4);
-        } else if (activeTool.id === 'kente-fan') {
-          ctx.fillStyle = activeTool.primaryColor;
-          ctx.strokeStyle = '#14532d';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.arc(0, -4, 16, Math.PI * 1.15, Math.PI * 1.85);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ctx.strokeStyle = activeTool.accentColor;
-          ctx.lineWidth = 2.4;
-          ctx.beginPath();
-          ctx.moveTo(-6, -15);
-          ctx.lineTo(6, -15);
-          ctx.stroke();
-        } else if (activeTool.id === 'golden-drumstick') {
-          ctx.fillStyle = '#d97706';
-          ctx.strokeStyle = '#451a03';
-          ctx.lineWidth = 2;
-          ctx.fillRect(-2.5, -26, 5, 26);
-          ctx.fillStyle = activeTool.accentColor;
-          ctx.beginPath();
-          ctx.arc(0, -28, 6.5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        } else if (activeTool.id === 'festive-spear') {
-          ctx.fillStyle = activeTool.primaryColor;
-          ctx.strokeStyle = '#1e3a8a';
-          ctx.lineWidth = 2;
-          ctx.fillRect(-2.5, -34, 5, 36);
-          ctx.fillStyle = activeTool.accentColor;
-          ctx.beginPath();
-          ctx.moveTo(0, -45);
-          ctx.lineTo(6, -34);
-          ctx.lineTo(0, -29);
-          ctx.lineTo(-6, -34);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-      ctx.restore();
-
-      // Big cute head
-      ctx.fillStyle = '#6B4229';
-      ctx.strokeStyle = '#122238';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(0, -pH - 25, 16.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Santa cap highlight
-      ctx.fillStyle = '#FF4D57';
-      ctx.beginPath();
-      ctx.arc(0, -pH - 35, 12.5, Math.PI, 0);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(11, -pH - 41, 4.8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.restore();
-      ctx.restore();
-    };
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(mount);
 
     const loop = (now: number) => {
       if (!alive) return;
@@ -619,55 +784,69 @@ export function AfricanChristmasRunner({
           const act = actionQueueRef.current.shift()!;
           if (act === 'left' && laneIdx > 0) laneIdx -= 1;
           if (act === 'right' && laneIdx < 2) laneIdx += 1;
-          if (act === 'jump' && jumpZ <= 1) {
-            jumpVel = 450;
+          if (act === 'jump' && jumpY <= 0.05) {
+            jumpVel = 12.6;
             slideTimer = 0;
             sfx.jump();
           }
           if (act === 'slide') {
-            slideTimer = 0.55;
-            if (jumpZ > 0) jumpVel = -520;
+            slideTimer = 0.56;
+            if (jumpY > 0) jumpVel = -16;
           }
         }
 
         lanePos += (laneIdx - lanePos) * Math.min(1, dt * 15);
-        if (jumpZ > 0 || jumpVel > 0) {
-          jumpZ += jumpVel * dt;
-          jumpVel -= 1180 * dt;
-          if (jumpZ <= 0) {
-            jumpZ = 0;
+        if (jumpY > 0 || jumpVel > 0) {
+          jumpY += jumpVel * dt;
+          jumpVel -= 32 * dt;
+          if (jumpY <= 0) {
+            jumpY = 0;
             jumpVel = 0;
           }
         }
         if (slideTimer > 0) slideTimer = Math.max(0, slideTimer - dt);
 
-        speed = Math.min(640, speed + dt * 11);
-        distance += speed * dt * 0.08;
-        bgScroll = (bgScroll + speed * dt) % 160;
+        speed = Math.min(42, speed + dt * 0.72);
+        distance += speed * dt * 1.1;
+        worldScroll += speed * dt;
+
+        // Scroll road & turf PBR UVs smoothly
+        roadTex.map.offset.y = worldScroll * 0.085;
+        roadTex.roughnessMap.offset.y = worldScroll * 0.085;
+        roadTex.bumpMap.offset.y = worldScroll * 0.085;
+        grassTex.map.offset.y = worldScroll * 0.085;
+        grassTex.bumpMap.offset.y = worldScroll * 0.085;
 
         spawnTimer -= dt;
         if (spawnTimer <= 0) {
-          spawnTimer = Math.max(0.55, 1.35 - (speed - 340) * 0.002);
-          obstacles.push({
-            lane: Math.floor(Math.random() * 3),
-            z: 900,
-            kind: Math.random() > 0.38 ? 'cart' : 'banner',
-          });
+          spawnTimer = Math.max(0.58, 1.32 - (speed - 22) * 0.025);
+          const kind: 'cart' | 'banner' = Math.random() > 0.38 ? 'cart' : 'banner';
+          const mesh = kind === 'cart' ? buildCart3D() : buildBanner3D();
+          const lane = Math.floor(Math.random() * 3);
+          mesh.position.set(LANE_X[lane], 0, -96);
+          scene.add(mesh);
+          obstacles.push({ id: nextId++, lane, z: -96, kind, mesh });
         }
+
         coinTimer -= dt;
         if (coinTimer <= 0) {
-          coinTimer = 0.45 + Math.random() * 0.35;
+          coinTimer = 0.48 + Math.random() * 0.35;
           const cl = Math.floor(Math.random() * 3);
-          coinItems.push({ lane: cl, z: 900 });
-          coinItems.push({ lane: cl, z: 830 });
+          for (const dz of [0, -3.5, -7.0]) {
+            const cm = makeCoin3D();
+            cm.position.set(LANE_X[cl], 1.15, -96 + dz);
+            scene.add(cm);
+            coinItems.push({ id: nextId++, lane: cl, z: -96 + dz, mesh: cm });
+          }
         }
 
         for (let i = obstacles.length - 1; i >= 0; i--) {
           const obs = obstacles[i];
-          obs.z -= speed * dt;
-          if (obs.z < 72 && obs.z > 20 && obs.lane === laneIdx) {
+          obs.z += speed * dt;
+          obs.mesh.position.z = obs.z;
+          if (obs.z > -1.3 && obs.z < 1.3 && obs.lane === laneIdx) {
             const cleared =
-              (obs.kind === 'cart' && jumpZ > 44) || (obs.kind === 'banner' && slideTimer > 0);
+              (obs.kind === 'cart' && jumpY > 1.35) || (obs.kind === 'banner' && slideTimer > 0);
             if (!cleared) {
               alive = false;
               sfx.error();
@@ -689,19 +868,28 @@ export function AfricanChristmasRunner({
               return;
             }
           }
-          if (obs.z < -40) obstacles.splice(i, 1);
+          if (obs.z > 14) {
+            scene.remove(obs.mesh);
+            obstacles.splice(i, 1);
+          }
         }
 
         for (let i = coinItems.length - 1; i >= 0; i--) {
           const c = coinItems[i];
-          c.z -= speed * dt;
-          if (c.z < 78 && c.z > 15 && c.lane === laneIdx) {
+          c.z += speed * dt;
+          c.mesh.position.z = c.z;
+          c.mesh.rotation.y = animTime * 4 + c.id;
+          if (c.z > -1.6 && c.z < 1.6 && c.lane === laneIdx) {
             coins += 1;
             sfx.coin();
+            scene.remove(c.mesh);
             coinItems.splice(i, 1);
             continue;
           }
-          if (c.z < -30) coinItems.splice(i, 1);
+          if (c.z > 12) {
+            scene.remove(c.mesh);
+            coinItems.splice(i, 1);
+          }
         }
 
         if (now - lastStatPush > 90) {
@@ -713,26 +901,145 @@ export function AfricanChristmasRunner({
             reward: 0,
           });
         }
+      } else {
+        animTime += dt * 0.65;
       }
 
-      drawScene();
-      rafId = requestAnimationFrame(loop);
+      // Scroll roadside palm trees & instanced scenery
+      for (const p of palmGroups) {
+        p.z = ((p.z + (isPlaying && !pausedRef.current ? speed * dt : 0) + 106) % 110) - 104;
+        p.group.position.z = p.z;
+      }
+
+      let si = 0;
+      for (const laneLine of [-1.5, 1.5]) {
+        for (let j = 0; j < 17; j++) {
+          const sz = (((j * 7) + worldScroll) % 119) - 108;
+          _dummy.position.set(laneLine, 0.02, sz);
+          _dummy.rotation.set(-Math.PI / 2, 0, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          stripes.setMatrixAt(si++, _dummy.matrix);
+        }
+      }
+      stripes.instanceMatrix.needsUpdate = true;
+
+      for (let i = 0; i < curbCount; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const idx = Math.floor(i / 2);
+        const cz = (((idx * 2.95) + worldScroll) % 118) - 106;
+        _dummy.position.set(side * 5.45, 0.1, cz);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        curbs.setMatrixAt(i, _dummy.matrix);
+      }
+      curbs.instanceMatrix.needsUpdate = true;
+
+      for (let i = 0; i < tuftCount; i++) {
+        const tx = tuftSeeds[i * 3];
+        const tz = (((tuftSeeds[i * 3 + 1] + 110) + worldScroll) % 118) - 108;
+        const sc = tuftSeeds[i * 3 + 2];
+        _dummy.position.set(tx, 0.36 * sc, tz);
+        _dummy.rotation.set(0, i, Math.sin(animTime * 2.8 + i) * 0.14);
+        _dummy.scale.set(sc, sc, sc);
+        _dummy.updateMatrix();
+        tufts.setMatrixAt(i, _dummy.matrix);
+      }
+      tufts.instanceMatrix.needsUpdate = true;
+
+      for (let i = 0; i < moteCount; i++) {
+        const mx = moteSeeds[i * 3] + Math.sin(animTime + i) * 0.5;
+        const my = moteSeeds[i * 3 + 1] + Math.cos(animTime * 1.4 + i) * 0.35;
+        const mz = (((moteSeeds[i * 3 + 2] + 64) + worldScroll * 0.45) % 68) - 58;
+        _dummy.position.set(mx, my, mz);
+        _dummy.rotation.set(animTime, animTime * 0.7, 0);
+        _dummy.scale.setScalar(0.8 + (i % 3) * 0.25);
+        _dummy.updateMatrix();
+        motes.setMatrixAt(i, _dummy.matrix);
+      }
+      motes.instanceMatrix.needsUpdate = true;
+
+      // Animate articulated Hero Runner
+      const runnerX = LANE_X[0] + lanePos * 3.0;
+      const strideFreq = 12 + (speed - 22) * 0.25;
+      const phase = animTime * strideFreq;
+      const running = isPlaying && jumpY <= 0.05 && slideTimer <= 0;
+      const bob = running ? Math.abs(Math.sin(phase)) * 0.22 : 0;
+      const legSwing = running ? Math.sin(phase) * 0.85 : jumpY > 0.05 ? 0.55 : 0;
+      const armSwing = running ? Math.cos(phase) * 0.85 : 0;
+
+      heroRig.root.position.set(runnerX, 0, 0);
+      heroRig.body.position.y = jumpY + bob;
+      heroRig.body.scale.y = slideTimer > 0 ? 0.58 : 1;
+      heroRig.body.rotation.x = slideTimer > 0 ? 0.5 : isPlaying ? -0.14 : 0;
+      heroRig.leftLeg.rotation.x = legSwing;
+      heroRig.rightLeg.rotation.x = -legSwing;
+      heroRig.leftArm.rotation.x = armSwing;
+      heroRig.rightArm.rotation.x = -armSwing;
+      heroRig.scarfTail.rotation.x = Math.sin(animTime * 16) * 0.16;
+
+      // Animate Holiday Chicken racing ahead!
+      const cLaneX = Math.sin(animTime * 1.15) * 2.8;
+      const cZ = -10.8 + Math.sin(animTime * 2.2) * 1.4;
+      chickenRig.root.position.set(cLaneX, 0, cZ);
+      chickenRig.body.position.y = Math.abs(Math.sin(animTime * 18)) * 0.35;
+      chickenRig.leftWing.rotation.z = 0.2 + Math.sin(animTime * 22) * 0.5;
+      chickenRig.rightWing.rotation.z = -0.2 - Math.sin(animTime * 22) * 0.5;
+      chickenRig.leftLeg.rotation.x = Math.sin(animTime * 18) * 0.7;
+      chickenRig.rightLeg.rotation.x = -Math.sin(animTime * 18) * 0.7;
+
+      // Smooth follow camera damping
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, runnerX * 0.48, 6, dt);
+      camera.lookAt(runnerX * 0.28, 1.45, -14);
+
+      renderer.render(scene, camera);
+      if (isSoftwareGl) {
+        scheduleAfterDraw(renderer, () => loop(performance.now()), (id) => {
+          frameId = id;
+        });
+      } else {
+        frameId = requestAnimationFrame(loop);
+      }
     };
 
-    rafId = requestAnimationFrame(loop);
+    if (!isSoftwareGl) {
+      try {
+        renderer.compile(scene, camera);
+      } catch {
+        // Ignore shader warm-up error on unusual drivers
+      }
+    }
+    frameId = requestAnimationFrame(loop);
+
     return () => {
       alive = false;
       ro.disconnect();
-      cancelAnimationFrame(rafId);
+      cancelAnimationFrame(frameId);
+      window.clearTimeout(frameId);
+      roadTex.dispose();
+      grassTex.dispose();
+      kenteTex.dispose();
+      woodTex.dispose();
+      metalTex.dispose();
+      shadowTex.dispose();
+      hdri.dispose();
+      coinGeoDisc.dispose();
+      coinGeoRim.dispose();
+      disposeObject3D(scene);
+      renderer.dispose();
+      if (renderer.domElement.parentNode === mount) {
+        mount.removeChild(renderer.domElement);
+      }
     };
-  }, [gameState, runKey, skin.coat, skin.scarf, activeTool.id, activeTool.primaryColor, activeTool.accentColor, activeTool.coinBonusPct]);
+  }, [gameState, runKey, skin.id, skin.coat, skin.scarf, skin.accent, activeTool.id, activeTool.primaryColor, activeTool.accentColor, activeTool.coinBonusPct]);
 
-  const handleSwipeDown = (e: PointerEvent<HTMLCanvasElement>) => {
+  const handleSwipeDown = (e: PointerEvent<HTMLDivElement>) => {
     if (gameState !== 'playing' || paused) return;
     swipeStartRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
   };
 
-  const handleSwipeUp = (e: PointerEvent<HTMLCanvasElement>) => {
+  const handleSwipeUp = (e: PointerEvent<HTMLDivElement>) => {
     const start = swipeStartRef.current;
     if (!start || start.id !== e.pointerId) return;
     swipeStartRef.current = null;
@@ -785,16 +1092,15 @@ export function AfricanChristmasRunner({
         </div>
       }
     >
-      <div ref={containerRef} className="relative w-full h-full overflow-hidden touch-none">
-        <canvas
-          ref={canvasRef}
-          onPointerDown={handleSwipeDown}
-          onPointerUp={handleSwipeUp}
-          onPointerCancel={() => {
-            swipeStartRef.current = null;
-          }}
-          className="w-full h-full block touch-none"
-        />
+      <div
+        onPointerDown={handleSwipeDown}
+        onPointerUp={handleSwipeUp}
+        onPointerCancel={() => {
+          swipeStartRef.current = null;
+        }}
+        className="relative w-full h-full overflow-hidden touch-none"
+      >
+        <div ref={mountRef} className="w-full h-full block touch-none" />
 
         {gameState === 'ready' && (
           <div className="absolute inset-0 bg-[rgba(10,36,76,0.48)] flex items-center justify-center p-4">

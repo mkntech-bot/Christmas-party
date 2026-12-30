@@ -169,10 +169,6 @@ export function MultiplayerPage({
           }}
           onExit={() => socket.clearSnowballState()}
         />
-        <RotateToLandscapePrompt
-          visible={landscape.isPortraitMobile}
-          onRetryLock={landscape.attemptLandscapeLock}
-        />
       </>
     );
   }
@@ -216,6 +212,9 @@ export function MultiplayerPage({
         <RotateToLandscapePrompt
           visible={landscape.isPortraitMobile}
           onRetryLock={landscape.attemptLandscapeLock}
+          lockStatus={landscape.lockStatus}
+          lockMessage={landscape.lockMessage}
+          isLocking={landscape.isLocking}
         />
       </div>
     );
@@ -376,6 +375,9 @@ export function MultiplayerPage({
       <RotateToLandscapePrompt
         visible={landscape.isPortraitMobile}
         onRetryLock={landscape.attemptLandscapeLock}
+        lockStatus={landscape.lockStatus}
+        lockMessage={landscape.lockMessage}
+        isLocking={landscape.isLocking}
       />
     </div>
   );

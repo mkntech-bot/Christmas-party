@@ -1,5 +1,13 @@
 import type { SnowballCharacterDef } from '../../shared/snowballCharacters.ts';
 import { BLADE_WINGS_RADIUS, angleToFacing8 } from '../../shared/snowball.ts';
+import {
+  drawHardPlate,
+  drawHexCore,
+  drawPanelSeam,
+  drawRivet,
+  shadeHex,
+  type Vec2,
+} from './hardSurface.ts';
 
 export interface ActiveCharVisualFlags {
   shieldActive?: boolean;
@@ -218,81 +226,118 @@ export function drawHeroCharacter(
   const headRadiusY = isFemale ? 14.6 : 15.0;
   const headCY = -20.5;
 
-  // Held snowball helper (drawn behind body when aiming up/away, in front when aiming down/sideways!)
+  // Hard-surface faceted held cryo-snowball + mechanical palm emitter (layer-sorted around aimAngle!)
   const drawHeldSnowball = () => {
     if (ammo <= 0 || flags.defeated) return;
     const reach = 20 + throwAmt * 11;
     const armOffset = Math.sin(animTime * strideFreq) * (isMoving ? 2 : 0) * (1 - throwAmt);
     const hx = Math.cos(aimAngle) * reach;
     const hy = Math.sin(aimAngle) * (12.5 + throwAmt * 6) - 3 + armOffset;
-    // Small gloved hand reaching toward aimAngle independently of body facing
-    ctx.fillStyle = isFemale ? v.secondaryColor : '#1f2937';
-    ctx.strokeStyle = v.outlineColor;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(hx * 0.82, hy - 0.5, 3.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    // Armored gauntlet emitter cuff reaching toward aimAngle independently of body facing
+    const gx = hx * 0.8;
+    const gy = hy - 0.5;
+    drawHardPlate(
+      ctx,
+      [
+        [gx - 3.6, gy - 3.2],
+        [gx + 3.6, gy - 3.2],
+        [gx + 4.4, gy + 1.8],
+        [gx, gy + 3.8],
+        [gx - 4.4, gy + 1.8],
+      ],
+      {
+        base: isFemale ? v.secondaryColor : '#334155',
+        stroke: v.outlineColor,
+        lineWidth: 1.5,
+        gloss: 0.42,
+        depth: 0.36,
+      }
+    );
+    drawRivet(ctx, gx, gy, 1.1, '#e2e8f0', '#0f172a');
 
-    ctx.fillStyle = v.hasFieryAura ? '#fde047' : '#ffffff';
-    ctx.strokeStyle = v.hasFieryAura ? '#ea580c' : '#2a5585';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(hx, hy, 6.2 + throwAmt * 1.4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    // Faceted hard-surface snowball / plasma core
+    const r = 6.3 + throwAmt * 1.4;
+    const orbPts: Vec2[] = [
+      [hx, hy - r],
+      [hx + r * 0.88, hy - r * 0.35],
+      [hx + r * 0.62, hy + r * 0.8],
+      [hx - r * 0.62, hy + r * 0.8],
+      [hx - r * 0.88, hy - r * 0.35],
+    ];
+    drawHardPlate(ctx, orbPts, {
+      base: v.hasFieryAura ? '#fde047' : '#e0f2fe',
+      stroke: v.hasFieryAura ? '#c2410c' : '#1e40af',
+      lineWidth: 1.75,
+      gloss: 0.62,
+      depth: 0.24,
+      rimColor: 'rgba(255, 255, 255, 0.92)',
+    });
+    drawPanelSeam(ctx, hx - r * 0.55, hy - r * 0.15, hx + r * 0.45, hy + r * 0.25, 'rgba(30,64,175,0.32)', 'rgba(255,255,255,0.65)');
   };
 
-  // Back-accessory helpers so layering flips naturally in back view (`n`, `ne`, `nw`)!
+  // Hard-surface back accessories (wings, segmented cape, bolted explorer pack)
   const drawWings = () => {
     if (!v.hasWings) return;
     const flap = Math.sin(animTime * (flags.wingsActive ? 22 : 11)) * 0.24;
     const spreadX = isSideView ? 0.72 : 1.0;
     ctx.save();
     if (v.outfitStyle === 'wings') {
-      // Faceted crystalline fairy wings for Lia
-      ctx.fillStyle = flags.wingsActive ? 'rgba(224, 242, 254, 0.94)' : 'rgba(186, 230, 253, 0.88)';
-      ctx.strokeStyle = '#0284c7';
-      ctx.lineWidth = 1.8;
+      // Machined crystalline airfoil wings for Lia
       for (const side of [-1, 1]) {
         ctx.save();
         ctx.scale(spreadX, 1);
         ctx.translate(side * 9, -7);
         ctx.rotate(side * (0.28 - flap));
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(side * 19, -12);
-        ctx.lineTo(side * 15, -1);
-        ctx.lineTo(side * 18, 5);
-        ctx.lineTo(side * 8, 9);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        // Lavender crystal facet line
-        ctx.strokeStyle = 'rgba(167, 139, 250, 0.72)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(side * 2, 0);
-        ctx.lineTo(side * 13, -5);
-        ctx.stroke();
-        ctx.strokeStyle = '#0284c7';
-        ctx.lineWidth = 1.8;
+        drawHardPlate(
+          ctx,
+          [
+            [0, -2],
+            [side * 19.5, -13],
+            [side * 21.5, -4],
+            [side * 14.5, -0.5],
+            [side * 18.5, 5.5],
+            [side * 8.5, 9.5],
+            [0, 3],
+          ],
+          {
+            base: flags.wingsActive ? '#bae6fd' : '#7dd3fc',
+            stroke: '#0369a1',
+            lineWidth: 1.65,
+            gloss: 0.62,
+            depth: 0.25,
+            rimColor: 'rgba(255, 255, 255, 0.9)',
+          }
+        );
+        drawPanelSeam(ctx, side * 2, 0, side * 14, -5.5, 'rgba(79, 70, 229, 0.48)', 'rgba(255,255,255,0.8)');
+        drawRivet(ctx, side * 2, 0, 1.4, '#e0f2fe', '#0c4a6e');
         ctx.restore();
       }
     } else {
-      // Fluttering golden-tinted bee wings for Girly Bee
-      ctx.fillStyle = 'rgba(254, 249, 195, 0.9)';
-      ctx.strokeStyle = '#ca8a04';
-      ctx.lineWidth = 1.7;
+      // Angular gilded aero-wings for Girly Bee
       for (const side of [-1, 1]) {
         ctx.save();
         ctx.scale(spreadX, 1);
         ctx.translate(side * 11, -8);
         ctx.rotate(side * (0.35 - flap));
-        ctx.beginPath();
-        ctx.ellipse(side * 7, -3, 10, 5.5, side * 0.25, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        drawHardPlate(
+          ctx,
+          [
+            [0, -1.5],
+            [side * 15, -7.5],
+            [side * 18, -1.5],
+            [side * 12, 4],
+            [side * 2, 2.5],
+          ],
+          {
+            base: '#fef08a',
+            stroke: '#a16207',
+            lineWidth: 1.6,
+            gloss: 0.58,
+            depth: 0.25,
+          }
+        );
+        drawPanelSeam(ctx, side * 2, 0, side * 13, -3, 'rgba(161, 98, 7, 0.45)', 'rgba(255,255,255,0.75)');
+        drawRivet(ctx, side * 2, 0, 1.3, '#fde047', '#422006');
         ctx.restore();
       }
     }
@@ -308,43 +353,49 @@ export function drawHeroCharacter(
         ? '#1d4ed8'
         : v.outfitStyle === 'devil'
           ? '#4c1d95'
-          : '#111827';
+          : '#1e293b';
     const trim =
       v.outfitStyle === 'princess'
-        ? '#e0f2fe'
+        ? '#bae6fd'
         : v.outfitStyle === 'devil'
           ? '#dc2626'
           : '#f97316';
     ctx.save();
-    ctx.fillStyle = fill;
-    ctx.strokeStyle = v.outlineColor;
-    ctx.lineWidth = 2.1;
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-shoulderHalfW * 0.88, torsoTopY + 1);
-    ctx.lineTo(-hemHalfW - 6 + wave + trail, torsoBotY + 7);
-    ctx.quadraticCurveTo(trail * 0.6, torsoBotY + 3, hemHalfW + 6 + wave + trail, torsoBotY + 7);
-    ctx.lineTo(shoulderHalfW * 0.88, torsoTopY + 1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Inner lining / royal fur hem / flame trim
+    // Segmented angular armor cloak with beveled fins
+    drawHardPlate(
+      ctx,
+      [
+        [-shoulderHalfW * 0.9, torsoTopY + 1],
+        [shoulderHalfW * 0.9, torsoTopY + 1],
+        [hemHalfW + 8 + wave + trail, torsoBotY + 5],
+        [hemHalfW + 1 + wave + trail, torsoBotY + 10],
+        [trail * 0.5, torsoBotY + 5],
+        [-hemHalfW - 1 + wave + trail, torsoBotY + 10],
+        [-hemHalfW - 8 + wave + trail, torsoBotY + 5],
+      ],
+      {
+        base: fill,
+        stroke: v.outlineColor,
+        lineWidth: 2,
+        gloss: 0.34,
+        depth: 0.42,
+      }
+    );
+    // Hard-surface lower trim bevel bar
     ctx.strokeStyle = trim;
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.1;
+    ctx.lineJoin = 'bevel';
     ctx.beginPath();
-    ctx.moveTo(-hemHalfW - 4 + wave + trail, torsoBotY + 6);
-    ctx.quadraticCurveTo(trail * 0.6, torsoBotY + 2, hemHalfW + 4 + wave + trail, torsoBotY + 6);
+    ctx.moveTo(-hemHalfW - 6 + wave + trail, torsoBotY + 4.5);
+    ctx.lineTo(-hemHalfW - 1 + wave + trail, torsoBotY + 9);
+    ctx.lineTo(trail * 0.5, torsoBotY + 4.2);
+    ctx.lineTo(hemHalfW + 1 + wave + trail, torsoBotY + 9);
+    ctx.lineTo(hemHalfW + 6 + wave + trail, torsoBotY + 4.5);
     ctx.stroke();
 
     if (v.outfitStyle === 'blazing-hero') {
-      // Glowing gold lining along Chris Force's billowing coat
-      ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(-hemHalfW - 1 + wave + trail, torsoBotY + 4);
-      ctx.lineTo(hemHalfW + 1 + wave + trail, torsoBotY + 4);
-      ctx.stroke();
+      drawPanelSeam(ctx, -4 + trail * 0.2, torsoTopY + 4, -7 + wave * 0.5 + trail, torsoBotY + 4, 'rgba(249,115,22,0.55)', 'rgba(253,224,71,0.72)');
+      drawPanelSeam(ctx, 4 + trail * 0.2, torsoTopY + 4, 7 + wave * 0.5 + trail, torsoBotY + 4, 'rgba(249,115,22,0.55)', 'rgba(253,224,71,0.72)');
     }
     ctx.restore();
   };
@@ -353,21 +404,51 @@ export function drawHeroCharacter(
     if (!v.explorerGear) return;
     const bx = isBackView ? 0 : -cosF * 11 - (isStrictBack ? 0 : faceDirX * 2);
     ctx.save();
-    ctx.fillStyle = v.backpackColor || '#7c4d2b';
-    ctx.strokeStyle = '#451a03';
-    ctx.lineWidth = 2.1;
-    ctx.beginPath();
-    ctx.roundRect(bx - 8.5, -10.5, 17, 17.5, 4.5);
-    ctx.fill();
-    ctx.stroke();
-    // Flap + gold buckle
-    ctx.fillStyle = '#9a6035';
-    ctx.beginPath();
-    ctx.roundRect(bx - 8, -10.5, 16, 6.5, 3);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#eab308';
-    ctx.fillRect(bx - 2, -5.5, 4, 3);
+    // Bolted hard-shell explorer pack chassis
+    drawHardPlate(
+      ctx,
+      [
+        [bx - 9, -9],
+        [bx - 6.5, -11.5],
+        [bx + 6.5, -11.5],
+        [bx + 9, -9],
+        [bx + 8.5, 6],
+        [bx + 6, 8],
+        [bx - 6, 8],
+        [bx - 8.5, 6],
+      ],
+      {
+        base: v.backpackColor || '#7c4d2b',
+        stroke: '#361404',
+        lineWidth: 2,
+        gloss: 0.34,
+        depth: 0.42,
+      }
+    );
+    // Beveled top lid plate
+    drawHardPlate(
+      ctx,
+      [
+        [bx - 8.5, -11],
+        [bx + 8.5, -11],
+        [bx + 7.5, -4],
+        [bx - 7.5, -4],
+      ],
+      { base: shadeHex(v.backpackColor || '#9a6035', 0.14), stroke: '#361404', lineWidth: 1.5, gloss: 0.4 }
+    );
+    // Brass latch plate + rivets
+    drawHardPlate(
+      ctx,
+      [
+        [bx - 2.6, -6],
+        [bx + 2.6, -6],
+        [bx + 2.2, -1.5],
+        [bx - 2.2, -1.5],
+      ],
+      { base: '#eab308', stroke: '#451a03', lineWidth: 1.1, gloss: 0.52 }
+    );
+    drawRivet(ctx, bx - 6, 4.5, 1.1, '#d97706', '#290f02');
+    drawRivet(ctx, bx + 6, 4.5, 1.1, '#d97706', '#290f02');
     ctx.restore();
   };
 
@@ -648,10 +729,8 @@ export function drawHeroCharacter(
     drawBackpack();
   }
 
-  // ── Legs & Boots (stride aligns naturally with 8-way movement direction!) ──
+  // ── Hard-Surface Legs, Greaves & Armored Boots (8-way stride!) ──
   ctx.save();
-  ctx.strokeStyle = v.outlineColor;
-  ctx.lineWidth = 2.1;
   const footSpreadX = isSideView ? 4.5 : 6.8;
   const leftFootX = -footSpreadX + strideX * 0.72;
   const rightFootX = footSpreadX - strideX * 0.72;
@@ -665,35 +744,52 @@ export function drawHeroCharacter(
     v.outfitStyle === 'rocker'
       ? '#1f2937'
       : v.outfitStyle === 'frost-girl'
-        ? '#f9a8d4'
+        ? '#f472b6'
         : v.outfitStyle === 'winter-scout'
           ? '#1e293b'
           : v.explorerGear
             ? '#d6b47c'
             : v.secondaryColor;
 
-  ctx.fillStyle = legColor;
-  ctx.beginPath();
-  ctx.roundRect(leftFootX - 4.2, 2.5, 8.4, Math.max(4, leftFootY - 2.5), 3);
-  ctx.roundRect(rightFootX - 4.2, 2.5, 8.4, Math.max(4, rightFootY - 2.5), 3);
-  ctx.fill();
-  ctx.stroke();
-
-  // Glowing cyan knee pads on Sandy's dark cargo pants!
-  if (v.outfitStyle === 'ninja-ice') {
-    ctx.fillStyle = '#38bdf8';
-    ctx.strokeStyle = '#0284c7';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.roundRect(leftFootX - 3, 5.2, 6, 3.2, 1.2);
-    ctx.roundRect(rightFootX - 3, 5.2, 6, 3.2, 1.2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = v.outlineColor;
-    ctx.lineWidth = 2.1;
+  for (const [fx, fy] of [
+    [leftFootX, leftFootY],
+    [rightFootX, rightFootY],
+  ] as const) {
+    // Faceted shin greave plate
+    const gBot = Math.max(4.5, fy - 0.5);
+    drawHardPlate(
+      ctx,
+      [
+        [fx - 4.4, 2],
+        [fx + 4.4, 2],
+        [fx + 5.0, gBot],
+        [fx - 5.0, gBot],
+      ],
+      { base: legColor, stroke: v.outlineColor, lineWidth: 1.7, gloss: 0.34, depth: 0.36 }
+    );
+    drawPanelSeam(ctx, fx, 2.5, fx, gBot - 1);
   }
 
-  // Boots / sneakers
+  // Faceted knee guards (glowing cyan cores for Sandy!)
+  for (const fx of [leftFootX, rightFootX]) {
+    drawHardPlate(
+      ctx,
+      [
+        [fx - 3.6, 4.4],
+        [fx + 3.6, 4.4],
+        [fx + 2.8, 7.6],
+        [fx - 2.8, 7.6],
+      ],
+      {
+        base: v.outfitStyle === 'ninja-ice' ? '#38bdf8' : shadeHex(legColor, 0.16),
+        stroke: v.outfitStyle === 'ninja-ice' ? '#0369a1' : v.outlineColor,
+        lineWidth: 1.15,
+        gloss: 0.5,
+      }
+    );
+  }
+
+  // Angular armored boots with beveled toe caps
   const bootColor =
     v.outfitStyle === 'ninja-ice'
       ? '#d97706'
@@ -708,286 +804,402 @@ export function drawHeroCharacter(
               : v.explorerGear
                 ? '#5c3317'
                 : v.secondaryColor;
-  const bootW = isFemale ? 5.2 : 6.2;
-  ctx.fillStyle = bootColor;
-  ctx.beginPath();
-  ctx.ellipse(leftFootX + cosF * 1.4, leftFootY, bootW, 4.1, 0, 0, Math.PI * 2);
-  ctx.ellipse(rightFootX + cosF * 1.4, rightFootY, bootW, 4.1, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+  const bootW = isFemale ? 5.6 : 6.5;
+  for (const [fx, fy] of [
+    [leftFootX + cosF * 1.4, leftFootY],
+    [rightFootX + cosF * 1.4, rightFootY],
+  ] as const) {
+    drawHardPlate(
+      ctx,
+      [
+        [fx - bootW + 1.2, fy - 3.8],
+        [fx + bootW - 1.2, fy - 3.8],
+        [fx + bootW, fy + 1.2],
+        [fx + bootW - 2.0, fy + 3.8],
+        [fx - bootW + 2.0, fy + 3.8],
+        [fx - bootW, fy + 1.2],
+      ],
+      { base: bootColor, stroke: v.outlineColor, lineWidth: 1.8, gloss: 0.44, depth: 0.36 }
+    );
+    drawRivet(ctx, fx, fy - 2.2, 0.95, '#e2e8f0', '#0f172a');
+  }
   ctx.restore();
 
-  // ── Torso (Distinct Feminine Tapered Jacket vs Masculine Broad-Shouldered Silhouette) ──
+  // ── Hard-Surface Torso Cuirass & Articulated Pauldrons ──
   ctx.save();
-  ctx.fillStyle = v.outfitStyle === 'blazing-hero' ? '#111827' : v.primaryColor;
-  ctx.strokeStyle = v.outlineColor;
-  ctx.lineWidth = 2.3;
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  ctx.moveTo(-shoulderHalfW, torsoTopY + 2);
-  ctx.quadraticCurveTo(0, torsoTopY - 3, shoulderHalfW, torsoTopY + 2);
-  ctx.quadraticCurveTo(waistHalfW + 1.5, -1, hemHalfW, torsoBotY);
-  ctx.quadraticCurveTo(0, torsoBotY + 3.2, -hemHalfW, torsoBotY);
-  ctx.quadraticCurveTo(-waistHalfW - 1.5, -1, -shoulderHalfW, torsoTopY + 2);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+  const torsoBase = v.outfitStyle === 'blazing-hero' ? '#1e293b' : v.primaryColor;
+  const torsoPts: Vec2[] = [
+    [-shoulderHalfW, torsoTopY + 2.2],
+    [-shoulderHalfW * 0.45, torsoTopY - 2.4],
+    [shoulderHalfW * 0.45, torsoTopY - 2.4],
+    [shoulderHalfW, torsoTopY + 2.2],
+    [waistHalfW + 1.4, -0.5],
+    [hemHalfW, torsoBotY - 0.5],
+    [hemHalfW * 0.42, torsoBotY + 3.0],
+    [-hemHalfW * 0.42, torsoBotY + 3.0],
+    [-hemHalfW, torsoBotY - 0.5],
+    [-waistHalfW - 1.4, -0.5],
+  ];
+  drawHardPlate(ctx, torsoPts, {
+    base: torsoBase,
+    stroke: v.outlineColor,
+    lineWidth: 2.1,
+    gloss: 0.42,
+    depth: 0.38,
+  });
 
-  // Side arms swinging subtly opposite legs for lively locomotion
+  // Recessed armored chest split seams for sculptural volume
+  drawPanelSeam(ctx, -shoulderHalfW * 0.58, torsoTopY + 1.5, -waistHalfW * 0.45, torsoBotY - 1);
+  drawPanelSeam(ctx, shoulderHalfW * 0.58, torsoTopY + 1.5, waistHalfW * 0.45, torsoBotY - 1);
+
+  // Articulated hard-surface arms, gauntlets & bolted shoulder pauldrons
   const armSwing = stridePhase * 3.2;
-  const armColor = v.outfitStyle === 'blazing-hero' ? '#1f2937' : v.primaryColor;
+  const armColor = v.outfitStyle === 'blazing-hero' ? '#334155' : v.primaryColor;
   for (const side of [-1, 1]) {
     if (isSideView && side * faceDirX > 0) continue; // far arm tucked cleanly in side profile
-    const ax = side * (shoulderHalfW + 1.6);
+    const ax = side * (shoulderHalfW + 1.8);
     const ay = torsoTopY + 7 + side * armSwing * 0.55;
-    ctx.fillStyle = armColor;
-    ctx.strokeStyle = v.outlineColor;
-    ctx.lineWidth = 1.9;
-    ctx.beginPath();
-    ctx.ellipse(ax, ay, isFemale ? 3.5 : 4.3, 5.4, side * -0.18, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    const aw = isFemale ? 3.8 : 4.5;
+    // Forearm gauntlet plate
+    drawHardPlate(
+      ctx,
+      [
+        [ax - aw, ay - 4.2],
+        [ax + aw, ay - 4.2],
+        [ax + aw * 0.85, ay + 4.8],
+        [ax - aw * 0.85, ay + 4.8],
+      ],
+      { base: armColor, stroke: v.outlineColor, lineWidth: 1.75, gloss: 0.4, depth: 0.35 }
+    );
+    // Angled hard-surface shoulder pauldron cap
+    drawHardPlate(
+      ctx,
+      [
+        [ax - side * 5.2, torsoTopY + 0.2],
+        [ax + side * 4.5, torsoTopY - 2.2],
+        [ax + side * 5.2, torsoTopY + 4.2],
+        [ax - side * 2.5, torsoTopY + 4.8],
+      ],
+      {
+        base: shadeHex(v.secondaryColor || armColor, 0.12),
+        stroke: v.outlineColor,
+        lineWidth: 1.65,
+        gloss: 0.5,
+        depth: 0.3,
+      }
+    );
+    drawRivet(ctx, ax + side * 1.4, torsoTopY + 1.6, 1.05, '#f1f5f9', '#0f172a');
   }
 
-  // Front outfit details (hidden in strict back view!)
+  // Front armored chestplate details (hidden cleanly in back view!)
   if (!isBackView) {
-    if (v.outfitStyle === 'bee') {
-      ctx.fillStyle = '#1c1917';
-      ctx.fillRect(-waistHalfW - 1, -3.5, (waistHalfW + 1) * 2, 3.6);
-      ctx.fillRect(-hemHalfW + 1, 2.2, (hemHalfW - 1) * 2, 3.6);
-      // Fuzzy yellow-black collar
-      ctx.fillStyle = '#fde047';
-      ctx.strokeStyle = '#1c1917';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.roundRect(-10.5, torsoTopY - 1.5, 21, 5.2, 2.6);
-      ctx.fill();
-      ctx.stroke();
-    } else if (v.outfitStyle === 'ninja-ice') {
-      // Sandy: white fur hood collar + glowing sky-blue flowing scarf
-      ctx.fillStyle = '#fef3c7';
-      ctx.strokeStyle = '#78350f';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.roundRect(-11, torsoTopY - 2, 22, 5.5, 2.8);
-      ctx.fill();
-      ctx.stroke();
-      // Sky-blue scarf front + fluttering tail
-      ctx.fillStyle = '#38bdf8';
-      ctx.strokeStyle = '#0369a1';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.roundRect(-9.5, torsoTopY + 0.5, 19, 5, 2.4);
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(2 + faceShiftX * 0.4, torsoTopY + 4);
-      ctx.quadraticCurveTo(
-        -faceDirX * 8 + hairSwingX * 0.7,
-        torsoTopY + 12,
-        -faceDirX * 13 + hairSwingX * 0.9,
-        torsoTopY + 16
+    // Machined beveled collar housing helper
+    const drawHardCollar = (fill: string, stroke: string, w = 11.5) => {
+      drawHardPlate(
+        ctx,
+        [
+          [-w, torsoTopY - 2.2],
+          [w, torsoTopY - 2.2],
+          [w - 2.2, torsoTopY + 3.2],
+          [0, torsoTopY + 4.6],
+          [-(w - 2.2), torsoTopY + 3.2],
+        ],
+        { base: fill, stroke, lineWidth: 1.35, gloss: 0.48, depth: 0.26 }
       );
-      ctx.lineTo(-faceDirX * 9 + hairSwingX * 0.9, torsoTopY + 19);
-      ctx.quadraticCurveTo(-faceDirX * 4 + hairSwingX * 0.4, torsoTopY + 12, -1 + faceShiftX * 0.4, torsoTopY + 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+    };
+
+    if (v.outfitStyle === 'bee') {
+      drawHardPlate(
+        ctx,
+        [
+          [-waistHalfW - 0.8, -3.6],
+          [waistHalfW + 0.8, -3.6],
+          [waistHalfW + 0.2, 0.1],
+          [-waistHalfW - 0.2, 0.1],
+        ],
+        { base: '#1c1917', stroke: '#09090b', lineWidth: 1.2, gloss: 0.26 }
+      );
+      drawHardPlate(
+        ctx,
+        [
+          [-hemHalfW + 1, 2.2],
+          [hemHalfW - 1, 2.2],
+          [hemHalfW - 1.5, 5.8],
+          [-hemHalfW + 1.5, 5.8],
+        ],
+        { base: '#1c1917', stroke: '#09090b', lineWidth: 1.2, gloss: 0.26 }
+      );
+      drawHardCollar('#fde047', '#1c1917', 10.8);
+      drawHexCore(ctx, 0, -1.5, 3.2, '#facc15', '#1c1917');
+    } else if (v.outfitStyle === 'ninja-ice') {
+      drawHardCollar('#fef3c7', '#78350f', 11.2);
+      // Angular cryo-scarf collar & trailing faceted fin
+      drawHardPlate(
+        ctx,
+        [
+          [-9.5, torsoTopY + 0.6],
+          [9.5, torsoTopY + 0.6],
+          [8.2, torsoTopY + 5.2],
+          [-8.2, torsoTopY + 5.2],
+        ],
+        { base: '#38bdf8', stroke: '#0369a1', lineWidth: 1.4, gloss: 0.5 }
+      );
+      drawHardPlate(
+        ctx,
+        [
+          [-1 + faceShiftX * 0.4, torsoTopY + 4],
+          [3 + faceShiftX * 0.4, torsoTopY + 4],
+          [-faceDirX * 13 + hairSwingX * 0.9, torsoTopY + 15],
+          [-faceDirX * 9 + hairSwingX * 0.9, torsoTopY + 19.5],
+        ],
+        { base: '#38bdf8', stroke: '#0369a1', lineWidth: 1.3, gloss: 0.48 }
+      );
+      drawHexCore(ctx, faceShiftX * 0.25, -1, 3.0, '#7dd3fc', '#0c4a6e');
     } else if (v.outfitStyle === 'winter-scout') {
-      // Lani: fluffy white fur parka collar + warm mustard scarf + utility belt pouch
-      ctx.fillStyle = '#f0fdfa';
-      ctx.strokeStyle = '#0f766e';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.roundRect(-11.5, torsoTopY - 2, 23, 5.4, 2.6);
-      ctx.fill();
-      ctx.stroke();
-      // Mustard scarf
-      ctx.fillStyle = '#fbbf24';
-      ctx.strokeStyle = '#92400e';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.roundRect(-8.5, torsoTopY + 1, 17, 4.6, 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillRect(2 + faceShiftX * 0.35, torsoTopY + 4, 4.5, 8.5);
-      // Utility belt + glowing cyan vial
-      ctx.fillStyle = '#78350f';
-      ctx.fillRect(-waistHalfW, 2.2, waistHalfW * 2, 3.2);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(-7, 1.5, 3, 5);
+      drawHardCollar('#f0fdfa', '#0f766e', 11.5);
+      drawHardPlate(
+        ctx,
+        [
+          [-8.8, torsoTopY + 0.8],
+          [8.8, torsoTopY + 0.8],
+          [7.4, torsoTopY + 5.2],
+          [-7.4, torsoTopY + 5.2],
+        ],
+        { base: '#fbbf24', stroke: '#92400e', lineWidth: 1.35, gloss: 0.45 }
+      );
+      // Tactical utility belt + cyan cryo canister
+      ctx.fillStyle = '#5c3317';
+      ctx.fillRect(-waistHalfW, 2.0, waistHalfW * 2, 3.6);
+      drawHardPlate(
+        ctx,
+        [
+          [-8.5, 0.8],
+          [-4.5, 0.8],
+          [-4.5, 6.2],
+          [-8.5, 6.2],
+        ],
+        { base: '#38bdf8', stroke: '#0c4a6e', lineWidth: 1.1, gloss: 0.58 }
+      );
+      drawRivet(ctx, 0, 3.8, 1.4, '#fde047', '#451a03');
     } else if (v.outfitStyle === 'frost-girl') {
-      // Eva: cropped pink & sky-blue jacket over dark inner top with cyan snowflake emblem!
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(-5.5, torsoTopY + 2, 11, 14);
-      ctx.fillStyle = '#f8fafc';
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.roundRect(-11.5, torsoTopY - 2, 23, 5.2, 2.5);
-      ctx.fill();
-      ctx.stroke();
-      // Glowing cyan stripe accents
+      // Tactical armored cropped jacket over obsidian sternum plate
+      drawHardPlate(
+        ctx,
+        [
+          [-5.6, torsoTopY + 1.5],
+          [5.6, torsoTopY + 1.5],
+          [4.2, torsoBotY - 0.5],
+          [-4.2, torsoBotY - 0.5],
+        ],
+        { base: '#0f172a', stroke: '#38bdf8', lineWidth: 1.25, gloss: 0.25 }
+      );
+      drawHardCollar('#f8fafc', '#0284c7', 11.5);
       ctx.fillStyle = '#38bdf8';
       ctx.fillRect(-shoulderHalfW + 1.8, -2, 3.2, 6);
       ctx.fillRect(shoulderHalfW - 5, -2, 3.2, 6);
-      ctx.beginPath();
-      ctx.arc(faceShiftX * 0.35, -1, 2.6, 0, Math.PI * 2);
-      ctx.fill();
+      drawHexCore(ctx, faceShiftX * 0.35, -1, 3.1, '#67e8f9', '#0f172a');
     } else if (v.outfitStyle === 'princess') {
-      // Princess Frost: royal fur trim & golden snowflake clasps
-      ctx.fillStyle = '#e0f2fe';
-      ctx.strokeStyle = '#1e3a8a';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.roundRect(-11.5, torsoTopY - 2, 23, 5.4, 2.7);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(-4.5, torsoTopY + 2, 9, 14);
-      ctx.fillStyle = '#fde047';
-      ctx.beginPath();
-      ctx.arc(0, -2.5, 2.2, 0, Math.PI * 2);
-      ctx.arc(0, 3.2, 2.2, 0, Math.PI * 2);
-      ctx.fill();
+      drawHardCollar('#e0f2fe', '#1e3a8a', 11.8);
+      drawHardPlate(
+        ctx,
+        [
+          [-4.8, torsoTopY + 2],
+          [4.8, torsoTopY + 2],
+          [3.6, torsoBotY - 0.5],
+          [-3.6, torsoBotY - 0.5],
+        ],
+        { base: '#0f172a', stroke: '#fde047', lineWidth: 1.25, gloss: 0.25 }
+      );
+      drawHexCore(ctx, 0, -2.5, 3.0, '#fde047', '#1e3a8a');
+      drawRivet(ctx, 0, 3.5, 1.6, '#38bdf8', '#1e3a8a');
     } else if (v.outfitStyle === 'wings') {
-      // Lia: sky-blue & lavender puffer jacket with white fur collar + central zip
-      ctx.fillStyle = '#f0f9ff';
-      ctx.strokeStyle = '#0284c7';
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.roundRect(-11, torsoTopY - 2, 22, 5, 2.5);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#a78bfa';
-      ctx.fillRect(-2.4, torsoTopY + 2, 4.8, 13.5);
-      ctx.fillRect(-hemHalfW + 1, torsoBotY - 2.4, (hemHalfW - 1) * 2, 2.6);
+      drawHardCollar('#f0f9ff', '#0284c7', 11.2);
+      drawHardPlate(
+        ctx,
+        [
+          [-2.8, torsoTopY + 2],
+          [2.8, torsoTopY + 2],
+          [2.8, torsoBotY - 1.5],
+          [-2.8, torsoBotY - 1.5],
+        ],
+        { base: '#a78bfa', stroke: '#4c1d95', lineWidth: 1.2, gloss: 0.48 }
+      );
+      drawHexCore(ctx, 0, -1, 3.0, '#e0f2fe', '#0284c7');
+      ctx.fillStyle = '#8b5cf6';
+      ctx.fillRect(-hemHalfW + 1, torsoBotY - 2.6, (hemHalfW - 1) * 2, 2.8);
     } else if (v.outfitStyle === 'aketi-base') {
-      ctx.fillStyle = '#6d9cd2';
-      ctx.fillRect(-3.2, torsoTopY + 1, 6.4, 15.5);
-      ctx.fillStyle = '#f8fbff';
-      ctx.strokeStyle = '#6d9cd2';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.roundRect(-12, torsoTopY - 1.5, 24, 5.6, 2.6);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#e0f2fe';
-      ctx.fillRect(3.5, -5, 4.6, 10);
+      drawHardPlate(
+        ctx,
+        [
+          [-3.8, torsoTopY + 1],
+          [3.8, torsoTopY + 1],
+          [3.2, torsoBotY - 0.5],
+          [-3.2, torsoBotY - 0.5],
+        ],
+        { base: '#6d9cd2', stroke: '#1e3a8a', lineWidth: 1.2, gloss: 0.44 }
+      );
+      drawHardCollar('#f8fbff', '#3b82f6', 12);
+      drawHexCore(ctx, 0, -0.5, 2.9, '#e0f2fe', '#1d4ed8');
     } else if (v.explorerGear) {
-      ctx.fillStyle = '#d6b47c';
-      ctx.fillRect(-hemHalfW + 2, 1.4, (hemHalfW - 2) * 2, 5.2);
-      ctx.fillStyle = '#eab308';
-      ctx.fillRect(-3.2, 1.4, 6.4, 5.2);
-      ctx.fillStyle = '#eab308';
-      ctx.strokeStyle = '#451a03';
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.arc(-9, 4.5, 3.3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      drawHardPlate(
+        ctx,
+        [
+          [-hemHalfW + 2, 1.2],
+          [hemHalfW - 2, 1.2],
+          [hemHalfW - 2, 6.2],
+          [-hemHalfW + 2, 6.2],
+        ],
+        { base: '#d6b47c', stroke: '#451a03', lineWidth: 1.35, gloss: 0.36 }
+      );
+      drawHardPlate(
+        ctx,
+        [
+          [-3.6, 1.0],
+          [3.6, 1.0],
+          [3.6, 6.4],
+          [-3.6, 6.4],
+        ],
+        { base: '#eab308', stroke: '#451a03', lineWidth: 1.2, gloss: 0.5 }
+      );
+      drawHexCore(ctx, -9, 4.2, 3.0, '#fef3c7', '#451a03');
     } else if (v.outfitStyle === 'rocker') {
-      // Eddie: broad green & gold streetwear hoodie + straps + snowflake chest emblem!
-      ctx.fillStyle = '#f59e0b';
-      ctx.fillRect(-9.5, torsoTopY + 1, 3.2, 14);
-      ctx.fillRect(6.3, torsoTopY + 1, 3.2, 14);
-      // Center green tee snowflake emblem
-      ctx.fillStyle = '#14532d';
-      ctx.fillRect(-5.5, torsoTopY + 2, 11, 13.5);
-      ctx.strokeStyle = '#7dd3fc';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(0, -4.5);
-      ctx.lineTo(0, 3.5);
-      ctx.moveTo(-4, -0.5);
-      ctx.lineTo(4, -0.5);
-      ctx.stroke();
+      drawHardPlate(
+        ctx,
+        [
+          [-10.2, torsoTopY + 1],
+          [-6.4, torsoTopY + 1],
+          [-5.6, torsoBotY - 0.8],
+          [-9.4, torsoBotY - 0.8],
+        ],
+        { base: '#f59e0b', stroke: '#451a03', lineWidth: 1.2, gloss: 0.48 }
+      );
+      drawHardPlate(
+        ctx,
+        [
+          [6.4, torsoTopY + 1],
+          [10.2, torsoTopY + 1],
+          [9.4, torsoBotY - 0.8],
+          [5.6, torsoBotY - 0.8],
+        ],
+        { base: '#f59e0b', stroke: '#451a03', lineWidth: 1.2, gloss: 0.48 }
+      );
+      drawHardPlate(
+        ctx,
+        [
+          [-5.8, torsoTopY + 1.5],
+          [5.8, torsoTopY + 1.5],
+          [4.6, torsoBotY - 0.5],
+          [-4.6, torsoBotY - 0.5],
+        ],
+        { base: '#14532d', stroke: '#052e16', lineWidth: 1.2, gloss: 0.3 }
+      );
+      drawHexCore(ctx, 0, -0.5, 3.4, '#7dd3fc', '#052e16');
     } else if (v.outfitStyle === 'devil') {
-      // Kweku Bonsam: open dark purple coat + crimson lapels + glowing flame chest emblem!
-      ctx.fillStyle = '#111827';
-      ctx.fillRect(-5.8, torsoTopY + 1, 11.6, 15.5);
-      ctx.fillStyle = '#dc2626';
-      ctx.fillRect(-8.6, torsoTopY + 1, 2.8, 14.5);
-      ctx.fillRect(5.8, torsoTopY + 1, 2.8, 14.5);
-      // Glowing flame emblem
-      ctx.fillStyle = '#f97316';
-      ctx.beginPath();
-      ctx.moveTo(0, -6.5);
-      ctx.quadraticCurveTo(4.2, -1, 0, 3.2);
-      ctx.quadraticCurveTo(-4.2, -1, 0, -6.5);
-      ctx.fill();
-      ctx.fillStyle = '#fde047';
-      ctx.beginPath();
-      ctx.arc(0, -0.5, 1.5, 0, Math.PI * 2);
-      ctx.fill();
+      drawHardPlate(
+        ctx,
+        [
+          [-6.2, torsoTopY + 1],
+          [6.2, torsoTopY + 1],
+          [4.8, torsoBotY - 0.5],
+          [-4.8, torsoBotY - 0.5],
+        ],
+        { base: '#111827', stroke: '#dc2626', lineWidth: 1.25, gloss: 0.22 }
+      );
+      drawHardPlate(
+        ctx,
+        [
+          [-9.8, torsoTopY + 1],
+          [-6.2, torsoTopY + 1],
+          [-5.4, torsoBotY - 0.5],
+          [-8.6, torsoBotY - 0.5],
+        ],
+        { base: '#dc2626', stroke: '#450a0a', lineWidth: 1.15, gloss: 0.44 }
+      );
+      drawHardPlate(
+        ctx,
+        [
+          [6.2, torsoTopY + 1],
+          [9.8, torsoTopY + 1],
+          [8.6, torsoBotY - 0.5],
+          [5.4, torsoBotY - 0.5],
+        ],
+        { base: '#dc2626', stroke: '#450a0a', lineWidth: 1.15, gloss: 0.44 }
+      );
+      drawHexCore(ctx, 0, -1, 3.6, '#f97316', '#450a0a');
     } else if (v.outfitStyle === 'blazing-hero') {
-      // Chris Force: open black & crimson jacket with glowing gold trim + crown chest emblem!
-      ctx.fillStyle = '#dc2626';
-      ctx.fillRect(-9.2, torsoTopY + 1, 3.4, 15);
-      ctx.fillRect(5.8, torsoTopY + 1, 3.4, 15);
-      ctx.fillStyle = '#fde047';
-      ctx.beginPath();
-      ctx.moveTo(-4.5, 0.5);
-      ctx.lineTo(-4.5, -5.5);
-      ctx.lineTo(-1.8, -2.5);
-      ctx.lineTo(0, -6.5);
-      ctx.lineTo(1.8, -2.5);
-      ctx.lineTo(4.5, -5.5);
-      ctx.lineTo(4.5, 0.5);
-      ctx.closePath();
-      ctx.fill();
-      // Gold belt buckle
-      ctx.fillStyle = '#fde047';
-      ctx.fillRect(-3.6, 3.5, 7.2, 3.2);
+      drawHardPlate(
+        ctx,
+        [
+          [-10.2, torsoTopY + 1],
+          [-6.2, torsoTopY + 1],
+          [-5.2, torsoBotY - 0.5],
+          [-9.0, torsoBotY - 0.5],
+        ],
+        { base: '#dc2626', stroke: '#450a0a', lineWidth: 1.2, gloss: 0.46 }
+      );
+      drawHardPlate(
+        ctx,
+        [
+          [6.2, torsoTopY + 1],
+          [10.2, torsoTopY + 1],
+          [9.0, torsoBotY - 0.5],
+          [5.2, torsoBotY - 0.5],
+        ],
+        { base: '#dc2626', stroke: '#450a0a', lineWidth: 1.2, gloss: 0.46 }
+      );
+      drawHexCore(ctx, 0, -2, 3.8, '#fde047', '#7c2d12');
+      drawHardPlate(
+        ctx,
+        [
+          [-4.2, 3.2],
+          [4.2, 3.2],
+          [3.6, 6.8],
+          [-3.6, 6.8],
+        ],
+        { base: '#fde047', stroke: '#7c2d12', lineWidth: 1.2, gloss: 0.55 }
+      );
     }
   } else {
-    // Back-view jacket/hood details so moving UP clearly shows the character's back!
+    // Hard-surface BACK armor plates, spine conduit & shoulder thruster vents!
+    drawHardPlate(
+      ctx,
+      [
+        [-8.5, torsoTopY + 1.5],
+        [8.5, torsoTopY + 1.5],
+        [6.5, torsoBotY - 1],
+        [-6.5, torsoBotY - 1],
+      ],
+      { base: shadeHex(torsoBase, -0.14), stroke: v.outlineColor, lineWidth: 1.5, gloss: 0.3, depth: 0.4 }
+    );
+    drawRivet(ctx, -5.5, torsoTopY + 4, 1.2, '#e2e8f0', '#0f172a');
+    drawRivet(ctx, 5.5, torsoTopY + 4, 1.2, '#e2e8f0', '#0f172a');
+    drawHexCore(ctx, 0, -1, 3.0, v.accentColor || '#38bdf8', '#0f172a');
+
     if (v.outfitStyle === 'ninja-ice') {
-      // Flowing sky-blue scarf trailing across back!
-      ctx.fillStyle = '#38bdf8';
-      ctx.strokeStyle = '#0369a1';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.roundRect(-10.5, torsoTopY, 21, 5.2, 2.5);
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(-2, torsoTopY + 4);
-      ctx.quadraticCurveTo(hairSwingX * 0.7, torsoTopY + 13, hairSwingX, torsoTopY + 19);
-      ctx.lineTo(hairSwingX + 5.5, torsoTopY + 17);
-      ctx.quadraticCurveTo(hairSwingX * 0.5 + 3, torsoTopY + 11, 3.5, torsoTopY + 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    } else if (v.outfitStyle === 'rocker') {
-      // Back of Eddie's green hoodie hood & gold straps
-      ctx.fillStyle = '#15803d';
-      ctx.strokeStyle = '#052e16';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.ellipse(0, torsoTopY + 4, 10.5, 5.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#f59e0b';
-      ctx.fillRect(-8, -2, 16, 2.4);
+      drawHardPlate(
+        ctx,
+        [
+          [-10.5, torsoTopY],
+          [10.5, torsoTopY],
+          [9.5, torsoTopY + 4.8],
+          [-9.5, torsoTopY + 4.8],
+        ],
+        { base: '#38bdf8', stroke: '#0369a1', lineWidth: 1.4, gloss: 0.5 }
+      );
+      drawHardPlate(
+        ctx,
+        [
+          [-2, torsoTopY + 4],
+          [3.5, torsoTopY + 4],
+          [hairSwingX + 5.5, torsoTopY + 17],
+          [hairSwingX, torsoTopY + 19.5],
+        ],
+        { base: '#38bdf8', stroke: '#0369a1', lineWidth: 1.3, gloss: 0.46 }
+      );
     } else if (v.outfitStyle === 'bee') {
       ctx.fillStyle = '#1c1917';
-      ctx.fillRect(-waistHalfW - 1, -3.5, (waistHalfW + 1) * 2, 3.6);
-      ctx.fillRect(-hemHalfW + 1, 2.2, (hemHalfW - 1) * 2, 3.6);
-    } else if (v.outfitStyle === 'blazing-hero') {
-      // Glowing gold spine flame crest on back of Chris Force's trench coat
-      ctx.fillStyle = '#dc2626';
-      ctx.beginPath();
-      ctx.moveTo(0, -6);
-      ctx.lineTo(5, 2);
-      ctx.lineTo(0, 5.5);
-      ctx.lineTo(-5, 2);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#fde047';
-      ctx.beginPath();
-      ctx.arc(0, 0, 2, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(-waistHalfW - 0.8, -3.5, (waistHalfW + 0.8) * 2, 3.4);
+      ctx.fillRect(-hemHalfW + 1, 2.2, (hemHalfW - 1) * 2, 3.4);
     }
   }
   ctx.restore();
@@ -997,25 +1209,43 @@ export function drawHeroCharacter(
     drawBackHairSilhouette();
   }
 
-  // ── Head (Distinct Feminine Oval vs Masculine Slightly Squarer Jaw!) ──
+  // ── Hard-Surface Sculpted Head / Jawline (Distinct Feminine Facets vs Masculine Angular Jaw!) ──
   ctx.save();
-  ctx.fillStyle = isBackView && !v.explorerGear ? v.hairColor : v.skinTone;
-  ctx.strokeStyle = v.outlineColor;
-  ctx.lineWidth = 2.3;
-  ctx.beginPath();
-  if (isFemale) {
-    ctx.ellipse(0, headCY, headRadiusX, headRadiusY, 0, 0, Math.PI * 2);
-  } else {
-    ctx.moveTo(-headRadiusX, headCY - 2);
-    ctx.quadraticCurveTo(-headRadiusX, headCY - headRadiusY - 2, 0, headCY - headRadiusY - 1);
-    ctx.quadraticCurveTo(headRadiusX, headCY - headRadiusY - 2, headRadiusX, headCY - 2);
-    ctx.quadraticCurveTo(headRadiusX, headCY + headRadiusY * 0.85, 7, headCY + headRadiusY * 0.96);
-    ctx.quadraticCurveTo(0, headCY + headRadiusY * 1.04, -7, headCY + headRadiusY * 0.96);
-    ctx.quadraticCurveTo(-headRadiusX, headCY + headRadiusY * 0.85, -headRadiusX, headCY - 2);
+  const headBase = isBackView && !v.explorerGear ? v.hairColor : v.skinTone;
+  const headPts: Vec2[] = isFemale
+    ? [
+        [-headRadiusX * 0.72, headCY - headRadiusY * 0.88],
+        [headRadiusX * 0.72, headCY - headRadiusY * 0.88],
+        [headRadiusX * 1.02, headCY - headRadiusY * 0.25],
+        [headRadiusX * 0.9, headCY + headRadiusY * 0.45],
+        [headRadiusX * 0.35, headCY + headRadiusY * 0.98],
+        [-headRadiusX * 0.35, headCY + headRadiusY * 0.98],
+        [-headRadiusX * 0.9, headCY + headRadiusY * 0.45],
+        [-headRadiusX * 1.02, headCY - headRadiusY * 0.25],
+      ]
+    : [
+        [-headRadiusX * 0.78, headCY - headRadiusY * 0.9],
+        [headRadiusX * 0.78, headCY - headRadiusY * 0.9],
+        [headRadiusX * 1.04, headCY - headRadiusY * 0.2],
+        [headRadiusX * 0.98, headCY + headRadiusY * 0.56],
+        [headRadiusX * 0.48, headCY + headRadiusY * 1.0],
+        [-headRadiusX * 0.48, headCY + headRadiusY * 1.0],
+        [-headRadiusX * 0.98, headCY + headRadiusY * 0.56],
+        [-headRadiusX * 1.04, headCY - headRadiusY * 0.2],
+      ];
+  drawHardPlate(ctx, headPts, {
+    base: headBase,
+    stroke: v.outlineColor,
+    lineWidth: 2.15,
+    gloss: 0.3,
+    depth: 0.24,
+    rimColor: 'rgba(255, 255, 255, 0.48)',
+  });
+  // Crisp sculpted cheek bevel seams in front/diagonal views
+  if (!isBackView) {
+    drawPanelSeam(ctx, -headRadiusX * 0.82, headCY + 4, -headRadiusX * 0.34, headCY + headRadiusY * 0.82, 'rgba(15,23,42,0.16)', 'rgba(255,255,255,0.28)');
+    drawPanelSeam(ctx, headRadiusX * 0.82, headCY + 4, headRadiusX * 0.34, headCY + headRadiusY * 0.82, 'rgba(15,23,42,0.16)', 'rgba(255,255,255,0.28)');
   }
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
 
   // In diagonal back view (`ne`/`nw`), show a subtle sliver of cheek/ear on the turning side
   if (isBackView && !isStrictBack) {
@@ -1089,31 +1319,46 @@ export function drawHeroCharacter(
     }
   }
 
-  // Hats / Crowns / Horns
+  // Hard-Surface Hats / Armored Beanies / Faceted Crowns / Geometric Horns
   if (v.explorerGear) {
-    ctx.fillStyle = '#6b4226';
-    ctx.strokeStyle = '#3b200d';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(0, headCY - 10, 21, 5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#7c4d2b';
-    ctx.beginPath();
-    ctx.arc(0, headCY - 11, 12, Math.PI, 0);
-    ctx.fill();
-    ctx.stroke();
+    drawHardPlate(
+      ctx,
+      [
+        [-21.5, headCY - 10],
+        [-13, headCY - 13.5],
+        [13, headCY - 13.5],
+        [21.5, headCY - 10],
+        [14, headCY - 6.5],
+        [-14, headCY - 6.5],
+      ],
+      { base: '#6b4226', stroke: '#3b200d', lineWidth: 1.9, gloss: 0.36, depth: 0.38 }
+    );
+    drawHardPlate(
+      ctx,
+      [
+        [-12, headCY - 11.5],
+        [-9, headCY - 21],
+        [9, headCY - 21],
+        [12, headCY - 11.5],
+      ],
+      { base: '#7c4d2b', stroke: '#3b200d', lineWidth: 1.85, gloss: 0.4, depth: 0.34 }
+    );
     ctx.fillStyle = '#eab308';
     ctx.fillRect(-11.5, headCY - 13.5, 23, 3.2);
+    drawRivet(ctx, 0, headCY - 11.9, 1.3, '#fef08a', '#451a03');
   } else if (v.hatColor) {
-    ctx.fillStyle = v.hatColor;
-    ctx.strokeStyle = v.outlineColor;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, headCY - 5, headRadiusX + 0.5, Math.PI, 0);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle =
+    drawHardPlate(
+      ctx,
+      [
+        [-headRadiusX - 0.5, headCY - 6],
+        [-headRadiusX * 0.72, headCY - 16.5],
+        [0, headCY - 20],
+        [headRadiusX * 0.72, headCY - 16.5],
+        [headRadiusX + 0.5, headCY - 6],
+      ],
+      { base: v.hatColor, stroke: v.outlineColor, lineWidth: 1.9, gloss: 0.42, depth: 0.34 }
+    );
+    const rimColor =
       v.outfitStyle === 'aketi-base'
         ? '#93c5fd'
         : v.outfitStyle === 'rocker'
@@ -1121,68 +1366,61 @@ export function drawHeroCharacter(
           : v.outfitStyle === 'winter-scout'
             ? '#0d9488'
             : v.secondaryColor;
-    ctx.beginPath();
-    ctx.roundRect(-headRadiusX - 0.5, headCY - 9.5, (headRadiusX + 0.5) * 2, 6.2, 3);
-    ctx.fill();
-    ctx.stroke();
-    // Knit beanie gold badge for Eddie & Lani!
+    drawHardPlate(
+      ctx,
+      [
+        [-headRadiusX - 1.2, headCY - 10],
+        [headRadiusX + 1.2, headCY - 10],
+        [headRadiusX + 0.4, headCY - 3.6],
+        [-headRadiusX - 0.4, headCY - 3.6],
+      ],
+      { base: rimColor, stroke: v.outlineColor, lineWidth: 1.75, gloss: 0.45, depth: 0.3 }
+    );
     if (!isBackView && (v.outfitStyle === 'rocker' || v.outfitStyle === 'winter-scout')) {
-      ctx.fillStyle = '#fde047';
-      ctx.strokeStyle = '#92400e';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.roundRect(faceShiftX * 0.45 - 3.6, headCY - 9, 7.2, 4.6, 1.5);
-      ctx.fill();
-      ctx.stroke();
+      drawHardPlate(
+        ctx,
+        [
+          [faceShiftX * 0.45 - 4.2, headCY - 9.2],
+          [faceShiftX * 0.45 + 4.2, headCY - 9.2],
+          [faceShiftX * 0.45 + 3.4, headCY - 4.2],
+          [faceShiftX * 0.45 - 3.4, headCY - 4.2],
+        ],
+        { base: '#fde047', stroke: '#92400e', lineWidth: 1.2, gloss: 0.58 }
+      );
     } else if (v.outfitStyle === 'aketi-base') {
-      ctx.fillStyle = '#f8fbff';
-      ctx.beginPath();
-      ctx.arc(0, headCY - 20.5, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      drawHexCore(ctx, 0, headCY - 20.5, 4.2, '#f8fbff', '#3b82f6');
     }
   } else if (v.hasCrown) {
-    ctx.fillStyle = '#fde047';
-    ctx.strokeStyle = '#92400e';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(-11, headCY - 11.5);
-    ctx.lineTo(-9, headCY - 22.5);
-    ctx.lineTo(-3, headCY - 15.5);
-    ctx.lineTo(0, headCY - 24.5);
-    ctx.lineTo(3, headCY - 15.5);
-    ctx.lineTo(9, headCY - 22.5);
-    ctx.lineTo(11, headCY - 11.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    drawHardPlate(
+      ctx,
+      [
+        [-11.5, headCY - 11.2],
+        [-9.5, headCY - 23.2],
+        [-3.2, headCY - 15.5],
+        [0, headCY - 25.5],
+        [3.2, headCY - 15.5],
+        [9.5, headCY - 23.2],
+        [11.5, headCY - 11.2],
+      ],
+      { base: '#fde047', stroke: '#92400e', lineWidth: 1.75, gloss: 0.62, depth: 0.28 }
+    );
     if (!isBackView && v.outfitStyle === 'princess') {
-      ctx.fillStyle = '#38bdf8';
-      ctx.beginPath();
-      ctx.arc(0, headCY - 16, 2.2, 0, Math.PI * 2);
-      ctx.fill();
+      drawHexCore(ctx, 0, headCY - 16, 2.7, '#38bdf8', '#1e3a8a');
     }
   } else if (v.hasHorns) {
-    ctx.fillStyle = '#991b1b';
-    ctx.strokeStyle = '#09090b';
-    ctx.lineWidth = 2;
     for (const side of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(side * 9.5, headCY - 9.5);
-      ctx.quadraticCurveTo(side * 20, headCY - 24, side * 16, headCY - 30);
-      ctx.quadraticCurveTo(side * 6.5, headCY - 21, side * 5, headCY - 12);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Subtle dark horn bands
-      ctx.strokeStyle = '#18181b';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(side * 8.5, headCY - 15);
-      ctx.lineTo(side * 13.5, headCY - 16.5);
-      ctx.stroke();
-      ctx.strokeStyle = '#09090b';
-      ctx.lineWidth = 2;
+      drawHardPlate(
+        ctx,
+        [
+          [side * 9.5, headCY - 9.5],
+          [side * 19.5, headCY - 21],
+          [side * 16.5, headCY - 31],
+          [side * 11, headCY - 22],
+          [side * 5, headCY - 12],
+        ],
+        { base: '#991b1b', stroke: '#09090b', lineWidth: 1.85, gloss: 0.36, depth: 0.42 }
+      );
+      drawPanelSeam(ctx, side * 8.5, headCY - 15.5, side * 15, headCY - 18, '#18181b', 'rgba(252,165,165,0.45)');
     }
   }
 

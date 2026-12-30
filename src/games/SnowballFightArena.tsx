@@ -63,6 +63,8 @@ import {
 } from '../../shared/snowballCharacters.ts';
 import { CharacterPreview } from '../components/CharacterPreview.tsx';
 import { drawHeroCharacter } from './snowballCharacterDraw.ts';
+import { drawHardSurfaceBot } from './hardSurface.ts';
+import { createSnowball3DRenderer } from './snowball3dRenderer.ts';
 import {
   createVfxManager,
   drawBladeWingsFloorRing,
@@ -330,6 +332,8 @@ export function SnowballFightArena({
   onShieldConsumedRef.current = onShieldConsumed;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const threeMountRef = useRef<HTMLDivElement | null>(null);
+  const threeUnprojectRef = useRef<((sx: number, sy: number) => { x: number; y: number }) | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const [muted, setMuted] = useState<boolean>(() => isSfxMuted());
@@ -668,12 +672,17 @@ export function SnowballFightArena({
     let viewH = Math.max(320, container.clientHeight);
     let dpr = Math.min(isOnline ? 1.25 : 1.5, window.devicePixelRatio || 1);
 
+    const threeMount = threeMountRef.current;
+    const three3d = threeMount ? createSnowball3DRenderer(threeMount) : null;
+    threeUnprojectRef.current = three3d ? (sx, sy) => three3d.unproject(sx, sy) : null;
+
     const syncSize = () => {
       viewW = Math.max(320, container.clientWidth);
       viewH = Math.max(320, container.clientHeight);
       dpr = Math.min(isOnline ? 1.25 : 1.5, window.devicePixelRatio || 1);
       canvas.width = Math.round(viewW * dpr);
       canvas.height = Math.round(viewH * dpr);
+      three3d?.resize(viewW, viewH);
     };
     syncSize();
     const ro = new ResizeObserver(syncSize);
@@ -1163,147 +1172,25 @@ export function SnowballFightArena({
       ctx.restore();
     };
 
-    const drawCuteCharacter = (
+    const drawCharacterBody = (
       p: SnowballPlayerState,
       isMe: boolean,
-      cam: { x: number; y: number; zoom: number }
+      facingAngle: number,
+      speedEst: number,
+      forReflection = false
     ) => {
       const style = getCharStyle(p, isMe);
-      const prev = lastPosMap.get(p.uid);
-      const speedEst = prev ? Math.hypot(p.x - prev.x, p.y - prev.y) : 0;
-      const moveDX = prev ? p.x - prev.x : 0;
-      const moveDY = prev ? p.y - prev.y : 0;
-      lastPosMap.set(p.uid, { x: p.x, y: p.y });
-
-      // Smooth 8-way visual facing strictly driven by movement (independent of aimAngle / target-lock!).
-      const prevFacing = facingAngleMap.get(p.uid) ?? p.aimAngle;
-      let facingAngle = prevFacing;
-      if (!isMe) {
-        const velMag = Math.hypot(p.vx, p.vy);
-        const targetFacing =
-          velMag > 6
-            ? Math.atan2(p.vy, p.vx)
-            : speedEst > 0.4
-              ? Math.atan2(moveDY, moveDX)
-              : prevFacing;
-        facingAngle = smoothFacingAngle(prevFacing, targetFacing, Math.min(1, frameDt * 14));
-        facingAngleMap.set(p.uid, facingAngle);
-      }
-
-      const bob = speedEst > 0.4 ? Math.abs(Math.sin(animTime * 15)) * 5 : Math.sin(animTime * 3.5 + p.x) * 1.4;
       const facingLeft = Math.cos(facingAngle) < 0;
-
-      const foot = projectWorldToScreen(p.x, p.y, 0, cam, viewW, viewH);
-      const charScale = foot.persp * cam.zoom * 1.08;
-
-      // Ground contact shadow projected flat on angled floor
-      ctx.save();
-      ctx.fillStyle = 'rgba(14, 38, 72, 0.30)';
-      ctx.beginPath();
-      ctx.ellipse(
-        foot.sx + 2 * charScale,
-        foot.sy + 2 * charScale,
-        PLAYER_R * 1.02 * charScale,
-        PLAYER_R * 0.46 * charScale,
-        0,
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
-      ctx.restore();
-
-      const hasBladeWings = isOnline ? Boolean(p.effects?.wingsActive) : isMe && wingsActiveMs > 0;
-      if (hasBladeWings && p.alive) {
-        drawBladeWingsFloorRing(
-          ctx,
-          (wx, wy, wz = 0) => projectWorldToScreen(wx, wy, wz, cam, viewW, viewH),
-          p.x,
-          p.y,
-          cam.zoom,
-          animTime
-        );
-      }
-
-      // Directional chevron indicator projected onto the angled world floor plane for local player:
-      // follows movement facing when unlocked & unaimed, and tracks aim/lock direction when aiming or locked!
-      if (isMe) {
-        const indicatorAngle = resolveIndicatorAngle({
-          isMe: true,
-          hasLockedTarget: targetLockRef.current.lockedUid !== null,
-          explicitAimActive: explicitAimActiveRef.current,
-          aimAngle: p.aimAngle,
-          facingAngle,
-        });
-        const cosI = Math.cos(indicatorAngle);
-        const sinI = Math.sin(indicatorAngle);
-        const aTip = projectWorldToScreen(
-          p.x + cosI * 44,
-          p.y + sinI * 44,
-          2,
-          cam,
-          viewW,
-          viewH
-        );
-        const perpX = -sinI * 8;
-        const perpY = cosI * 8;
-        const aL = projectWorldToScreen(
-          p.x + cosI * 29 + perpX,
-          p.y + sinI * 29 + perpY,
-          2,
-          cam,
-          viewW,
-          viewH
-        );
-        const aR = projectWorldToScreen(
-          p.x + cosI * 29 - perpX,
-          p.y + sinI * 29 - perpY,
-          2,
-          cam,
-          viewW,
-          viewH
-        );
-        const aMid = projectWorldToScreen(
-          p.x + cosI * 33,
-          p.y + sinI * 33,
-          2,
-          cam,
-          viewW,
-          viewH
-        );
-        ctx.save();
-        ctx.fillStyle = '#FFE46B';
-        ctx.strokeStyle = '#733D00';
-        ctx.lineWidth = Math.max(1.6, 2 * charScale);
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(aTip.sx, aTip.sy);
-        ctx.lineTo(aL.sx, aL.sy);
-        ctx.lineTo(aMid.sx, aMid.sy);
-        ctx.lineTo(aR.sx, aR.sy);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Draw character UPRIGHT as a dimensional 3D billboard anchored firmly at feet!
-      ctx.save();
-      ctx.translate(foot.sx, foot.sy - (11 + bob) * charScale);
-      ctx.scale(charScale, charScale);
-      if (isOnline && p.connected === false) {
-        ctx.globalAlpha = 0.45;
-      }
-
       const drawHeroChar = Boolean(p.characterId || (isMe && !isOnline));
       const heroDef = drawHeroChar
         ? getSnowballCharacter(p.characterId || activeHero.id)
         : null;
 
-      // Render every real player with their own distinct hero design & synced effect flags!
+      // Render every real player with their own distinct hard-surface hero design & synced effect flags!
       if (heroDef) {
         const throwAnim = throwAnimMap.get(p.uid) ?? 0;
         const castAnim = castAnimMap.get(p.uid) ?? 0;
-        const hitFlash = hitFlashMap.get(p.uid) ?? 0;
+        const hitFlash = forReflection ? 0 : (hitFlashMap.get(p.uid) ?? 0);
         const visualFlags = isOnline
           ? {
               shieldActive: Boolean(p.effects?.shieldActive || p.effects?.wardActive),
@@ -1324,7 +1211,7 @@ export function SnowballFightArena({
               throwAnim,
               castAnim,
               hitFlash,
-              defeated: !p.alive,
+              defeated: forReflection ? false : !p.alive,
               abilityActive: Boolean(
                 p.effects?.blazing || p.effects?.wingsActive || p.effects?.healing || p.effects?.dashing
               ),
@@ -1353,8 +1240,12 @@ export function SnowballFightArena({
                 throwAnim,
                 castAnim,
                 hitFlash,
-                defeated: !p.alive,
-                victory: phase === 'finished' && winnerLabel !== null && winnerLabel.includes(p.displayName),
+                defeated: forReflection ? false : !p.alive,
+                victory:
+                  !forReflection &&
+                  phase === 'finished' &&
+                  winnerLabel !== null &&
+                  winnerLabel.includes(p.displayName),
                 abilityActive:
                   wingsActiveMs > 0 ||
                   blazingAuraMs > 0 ||
@@ -1373,7 +1264,7 @@ export function SnowballFightArena({
                 throwAnim,
                 castAnim,
                 hitFlash,
-                defeated: !p.alive,
+                defeated: forReflection ? false : !p.alive,
               };
         drawHeroCharacter(
           ctx,
@@ -1386,147 +1277,147 @@ export function SnowballFightArena({
           facingAngle
         );
       } else {
-        // Cute stubby feet (offline practice bots)
+        // Hard-surface armored practice bot matching the faceted hero aesthetic
         const stride = speedEst > 0.4 ? Math.sin(animTime * 15) * 5 : 0;
-        ctx.fillStyle = style.belly;
-        ctx.strokeStyle = '#182436';
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.ellipse(-7, 10 + stride * 0.4, 5.5, 4.5, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.ellipse(7, 10 - stride * 0.4, 5.5, 4.5, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        const accentColor = isMe ? '#21A6FF' : p.teamSide === 'b' ? '#FFC83B' : '#FF4D57';
+        drawHardSurfaceBot(ctx, style, accentColor, facingLeft, stride, p.aimAngle, p.ammo);
 
-        // Plump torso
-        ctx.fillStyle = style.fur;
-        ctx.beginPath();
-        ctx.ellipse(0, -1, 15, 13, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // Cozy scarf
-        ctx.fillStyle = isMe ? '#21A6FF' : p.teamSide === 'b' ? '#FFC83B' : '#FF4D57';
-        ctx.beginPath();
-        ctx.roundRect(-13, -7, 26, 7, 4);
-        ctx.fill();
-        ctx.stroke();
-
-        // Big cute round head
-        ctx.fillStyle = style.fur;
-        ctx.beginPath();
-        ctx.arc(0, -18, 17, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // Striped ears / bunny ears / antlers / santa hat
-        if (style.hat === 'bunny') {
-          ctx.fillStyle = style.fur;
-          ctx.beginPath();
-          ctx.ellipse(-8, -37, 5, 12, -0.18, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.ellipse(8, -37, 5, 12, 0.18, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        } else if (style.hat === 'cat') {
-          ctx.fillStyle = style.fur;
-          ctx.beginPath();
-          ctx.moveTo(-14, -27);
-          ctx.lineTo(-12, -41);
-          ctx.lineTo(-3, -33);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.moveTo(14, -27);
-          ctx.lineTo(12, -41);
-          ctx.lineTo(3, -33);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        } else if (style.hat === 'antlers') {
-          ctx.strokeStyle = '#6E3E16';
-          ctx.lineWidth = 4;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(-8, -32);
-          ctx.lineTo(-15, -44);
-          ctx.moveTo(-12, -38);
-          ctx.lineTo(-6, -42);
-          ctx.moveTo(8, -32);
-          ctx.lineTo(15, -44);
-          ctx.moveTo(12, -38);
-          ctx.lineTo(6, -42);
-          ctx.stroke();
-        } else {
-          ctx.fillStyle = '#E63946';
-          ctx.strokeStyle = '#5E1117';
-          ctx.lineWidth = 2.4;
-          ctx.beginPath();
-          ctx.moveTo(-15, -28);
-          ctx.quadraticCurveTo(0, -49, 16, -28);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#FFFFFF';
-          ctx.beginPath();
-          ctx.arc(13, -39, 5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        }
-
-        const eyeOffsetX = facingLeft ? -4 : 4;
-        ctx.fillStyle = style.belly;
-        ctx.beginPath();
-        ctx.ellipse(eyeOffsetX * 0.5, -13, 10, 7.5, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#182436';
-        ctx.beginPath();
-        ctx.arc(eyeOffsetX - 4.5, -17, 2.3, 0, Math.PI * 2);
-        ctx.arc(eyeOffsetX + 4.5, -17, 2.3, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath();
-        ctx.arc(eyeOffsetX - 5.2, -18, 0.9, 0, Math.PI * 2);
-        ctx.arc(eyeOffsetX + 3.8, -18, 0.9, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (p.ammo > 0) {
-          const hx = Math.cos(p.aimAngle) * 19;
-          const hy = Math.sin(p.aimAngle) * 12 - 2;
-          ctx.fillStyle = '#FFFFFF';
-          ctx.strokeStyle = '#2A5585';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(hx, hy, 6.2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        }
-
-        // Frozen cube / Curse mark overlays on bots & opponents
-        if ((frozenUntil.get(p.uid) ?? 0) > animTime) {
-          ctx.fillStyle = 'rgba(125, 211, 252, 0.58)';
-          ctx.strokeStyle = '#e0f2fe';
-          ctx.lineWidth = 2.8;
-          ctx.beginPath();
-          ctx.roundRect(-22, -40, 44, 54, 7);
-          ctx.fill();
-          ctx.stroke();
-        }
-        if ((cursedUntil.get(p.uid) ?? 0) > animTime) {
-          ctx.strokeStyle = '#ef4444';
-          ctx.lineWidth = 2.6;
-          ctx.beginPath();
-          ctx.arc(0, -12, 27 + Math.sin(animTime * 10) * 2, 0, Math.PI * 2);
-          ctx.stroke();
+        if (!forReflection) {
+          // Frozen cube / Curse mark overlays on bots & opponents
+          if ((frozenUntil.get(p.uid) ?? 0) > animTime) {
+            ctx.fillStyle = 'rgba(125, 211, 252, 0.58)';
+            ctx.strokeStyle = '#e0f2fe';
+            ctx.lineWidth = 2.8;
+            ctx.beginPath();
+            ctx.roundRect(-22, -40, 44, 54, 7);
+            ctx.fill();
+            ctx.stroke();
+          }
+          if ((cursedUntil.get(p.uid) ?? 0) > animTime) {
+            ctx.strokeStyle = '#ef4444';
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            ctx.arc(0, -12, 27 + Math.sin(animTime * 10) * 2, 0, Math.PI * 2);
+            ctx.stroke();
+          }
         }
       }
+    };
 
-      ctx.restore();
+    const drawCuteCharacter = (
+      p: SnowballPlayerState,
+      isMe: boolean,
+      cam: { x: number; y: number; zoom: number }
+    ) => {
+      const style = getCharStyle(p, isMe);
+      const prev = lastPosMap.get(p.uid);
+      const speedEst = prev ? Math.hypot(p.x - prev.x, p.y - prev.y) : 0;
+      const moveDX = prev ? p.x - prev.x : 0;
+      const moveDY = prev ? p.y - prev.y : 0;
+      lastPosMap.set(p.uid, { x: p.x, y: p.y });
+
+      // Smooth 8-way visual facing strictly driven by movement (independent of aimAngle / target-lock!).
+      const prevFacing = facingAngleMap.get(p.uid) ?? p.aimAngle;
+      let facingAngle = prevFacing;
+      if (!isMe) {
+        const velMag = Math.hypot(p.vx, p.vy);
+        const targetFacing =
+          velMag > 6
+            ? Math.atan2(p.vy, p.vx)
+            : speedEst > 0.4
+              ? Math.atan2(moveDY, moveDX)
+              : prevFacing;
+        facingAngle = smoothFacingAngle(prevFacing, targetFacing, Math.min(1, frameDt * 14));
+        facingAngleMap.set(p.uid, facingAngle);
+      }
+
+      const bob = speedEst > 0.4 ? Math.abs(Math.sin(animTime * 15)) * 5 : Math.sin(animTime * 3.5 + p.x) * 1.4;
+
+      const foot = three3d
+        ? three3d.project(p.x, p.y, 0)
+        : projectWorldToScreen(p.x, p.y, 0, cam, viewW, viewH);
+      const charScale = foot.persp * cam.zoom * 1.08;
+
+      // Ground contact shadow projected flat on angled floor (handled by WebGL shadows when 3D is active)
+      if (!three3d) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(14, 38, 72, 0.30)';
+        ctx.beginPath();
+        ctx.ellipse(
+          foot.sx + 2 * charScale,
+          foot.sy + 2 * charScale,
+          PLAYER_R * 1.02 * charScale,
+          PLAYER_R * 0.46 * charScale,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+        ctx.restore();
+      }
+
+      const hasBladeWings = isOnline ? Boolean(p.effects?.wingsActive) : isMe && wingsActiveMs > 0;
+      if (hasBladeWings && p.alive) {
+        drawBladeWingsFloorRing(
+          ctx,
+          (wx, wy, wz = 0) =>
+            three3d ? three3d.project(wx, wy, wz) : projectWorldToScreen(wx, wy, wz, cam, viewW, viewH),
+          p.x,
+          p.y,
+          cam.zoom,
+          animTime
+        );
+      }
+
+      // Directional chevron indicator projected onto the angled world floor plane for local player:
+      // follows movement facing when unlocked & unaimed, and tracks aim/lock direction when aiming or locked!
+      if (isMe) {
+        const indicatorAngle = resolveIndicatorAngle({
+          isMe: true,
+          hasLockedTarget: targetLockRef.current.lockedUid !== null,
+          explicitAimActive: explicitAimActiveRef.current,
+          aimAngle: p.aimAngle,
+          facingAngle,
+        });
+        const cosI = Math.cos(indicatorAngle);
+        const sinI = Math.sin(indicatorAngle);
+        const projChevron = (wx: number, wy: number, wz: number) =>
+          three3d ? three3d.project(wx, wy, wz) : projectWorldToScreen(wx, wy, wz, cam, viewW, viewH);
+        const aTip = projChevron(p.x + cosI * 44, p.y + sinI * 44, 2);
+        const perpX = -sinI * 8;
+        const perpY = cosI * 8;
+        const aL = projChevron(p.x + cosI * 29 + perpX, p.y + sinI * 29 + perpY, 2);
+        const aR = projChevron(p.x + cosI * 29 - perpX, p.y + sinI * 29 - perpY, 2);
+        const aMid = projChevron(p.x + cosI * 33, p.y + sinI * 33, 2);
+        ctx.save();
+        ctx.fillStyle = '#FFE46B';
+        ctx.strokeStyle = '#733D00';
+        ctx.lineWidth = Math.max(1.6, 2 * charScale);
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(aTip.sx, aTip.sy);
+        ctx.lineTo(aL.sx, aL.sy);
+        ctx.lineTo(aMid.sx, aMid.sy);
+        ctx.lineTo(aR.sx, aR.sy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Draw character UPRIGHT in 2D only when WebGL 3D renderer is unavailable
+      if (!three3d) {
+        ctx.save();
+        ctx.translate(foot.sx, foot.sy - (11 + bob) * charScale);
+        ctx.scale(charScale, charScale);
+        if (isOnline && p.connected === false) {
+          ctx.globalAlpha = 0.45;
+        }
+
+        drawCharacterBody(p, isMe, facingAngle, speedEst, false);
+
+        ctx.restore();
+      }
 
       // Floating Name + Mini Portrait + Thick Outlined HP Bar in crisp screen space above hero head
       const barW = 54;
@@ -1631,13 +1522,16 @@ export function SnowballFightArena({
         manualAimAngle = Math.atan2(input.aimY, input.aimX);
       } else if (me && mouseAimFresh) {
         const cam = cameraRef.current;
-        const { wx, wy } = unprojectScreenToWorld(
-          mouseScreenRef.current.x,
-          mouseScreenRef.current.y,
-          cam,
-          viewW,
-          viewH
-        );
+        const pt3 = three3d ? three3d.unproject(mouseScreenRef.current.x, mouseScreenRef.current.y) : null;
+        const { wx, wy } = pt3
+          ? { wx: pt3.x, wy: pt3.y }
+          : unprojectScreenToWorld(
+              mouseScreenRef.current.x,
+              mouseScreenRef.current.y,
+              cam,
+              viewW,
+              viewH
+            );
         manualAimAngle = Math.atan2(wy - me.y, wx - me.x);
         if (pointerMovedForAimRef.current || mouseButtonDownRef.current) {
           manualAimActive = true;
@@ -1707,8 +1601,45 @@ export function SnowballFightArena({
       const shakeX = shake > 0.2 ? (Math.random() - 0.5) * shake : 0;
       const shakeY = shake > 0.2 ? (Math.random() - 0.5) * shake : 0;
       const renderCam = { x: cam.x + shakeX * 0.4, y: cam.y + shakeY * 0.4, zoom: cam.zoom };
+      if (three3d) {
+        three3d.syncFrame({
+          camX: renderCam.x,
+          camY: renderCam.y,
+          zoom: renderCam.zoom,
+          viewW,
+          viewH,
+          animTime,
+          players,
+          clones: activeClones,
+          balls,
+          meUid,
+          isOnline,
+          facingAngles: facingAngleMap,
+          throwAnims: throwAnimMap,
+          castAnims: castAnimMap,
+          hitFlashes: hitFlashMap,
+          frozenUntil,
+          cursedUntil,
+          localEffects: {
+            shieldActive: shieldActiveMs > 0 || damageWardMs > 0,
+            blazing: blazingAuraMs > 0,
+            wingsActive: wingsActiveMs > 0,
+            healing: healingSnowMs > 0,
+            dashing:
+              dashActiveMs > 0 ||
+              crushActiveMs > 0 ||
+              fireDashMs > 0 ||
+              slideActiveMs > 0 ||
+              homingDashMs > 0,
+          },
+          botStyleFor: getCharStyle,
+          activeHeroId: activeHero.id,
+        });
+      }
       const proj = (wx: number, wy: number, wz = 0) =>
-        projectWorldToScreen(wx, wy, wz, renderCam, viewW, viewH);
+        three3d
+          ? three3d.project(wx, wy, wz)
+          : projectWorldToScreen(wx, wy, wz, renderCam, viewW, viewH);
 
       const drawGroundRing = (
         cx: number,
@@ -1744,6 +1675,10 @@ export function SnowballFightArena({
       ctx.save();
       ctx.scale(dpr, dpr);
 
+      if (three3d) {
+        // Clear overlay canvas cleanly so the live Three.js PBR world shines behind VFX & HUD
+        ctx.clearRect(0, 0, viewW, viewH);
+      } else {
       // 1. Elevated Winter Sky & Atmospheric Horizon Gradient
       const horizonY = viewH * 0.34;
       const sky = ctx.createLinearGradient(0, 0, 0, viewH);
@@ -1928,7 +1863,176 @@ export function SnowballFightArena({
       ctx.fillStyle = floorDepthGrad;
       ctx.fillRect(0, iTL.sy - 20, viewW, iBL.sy - iTL.sy + 40);
 
-      // 4. Recessed Frozen Water / Ice-Pond Refill Zones (with inner wall depth!)
+      // 3b. Planar Reflection Helpers (zero offscreen canvases / zero shadowBlur for 60fps mobile)
+      const renderBlockPlanarReflection = (
+        obs: { x: number; y: number; w: number; h: number },
+        idx: number,
+        alpha: number,
+        rippleX = 0
+      ) => {
+        const isGoldGift = idx % 2 === 0;
+        const frontBase = isGoldGift ? '224, 130, 0' : '106, 54, 23';
+        const sideBase = isGoldGift ? '184, 100, 0' : '78, 38, 14';
+        const x0 = obs.x;
+        const x1 = obs.x + obs.w;
+        const y0 = obs.y;
+        const y1 = obs.y + obs.h;
+        const reflH = -BLOCK_HEIGHT * 0.56;
+
+        const bFL = proj(x0, y1, 0);
+        const bFR = proj(x1, y1, 0);
+        const bBL = proj(x0, y0, 0);
+        const bBR = proj(x1, y0, 0);
+        const rFL = proj(x0, y1, reflH);
+        const rFR = proj(x1, y1, reflH);
+        const rBL = proj(x0, y0, reflH);
+        const rBR = proj(x1, y0, reflH);
+
+        const blockCenterX = (x0 + x1) * 0.5;
+        if (blockCenterX < renderCam.x - 4) {
+          const sGrad = ctx.createLinearGradient(0, bFR.sy, 0, rFR.sy);
+          sGrad.addColorStop(0, `rgba(${sideBase}, ${alpha})`);
+          sGrad.addColorStop(1, `rgba(${sideBase}, 0)`);
+          ctx.fillStyle = sGrad;
+          ctx.beginPath();
+          ctx.moveTo(bBR.sx + rippleX * 0.4, bBR.sy);
+          ctx.lineTo(bFR.sx + rippleX * 0.4, bFR.sy);
+          ctx.lineTo(rFR.sx + rippleX, rFR.sy);
+          ctx.lineTo(rBR.sx + rippleX, rBR.sy);
+          ctx.closePath();
+          ctx.fill();
+        } else if (blockCenterX > renderCam.x + 4) {
+          const sGrad = ctx.createLinearGradient(0, bFL.sy, 0, rFL.sy);
+          sGrad.addColorStop(0, `rgba(${sideBase}, ${alpha})`);
+          sGrad.addColorStop(1, `rgba(${sideBase}, 0)`);
+          ctx.fillStyle = sGrad;
+          ctx.beginPath();
+          ctx.moveTo(bBL.sx + rippleX * 0.4, bBL.sy);
+          ctx.lineTo(bFL.sx + rippleX * 0.4, bFL.sy);
+          ctx.lineTo(rFL.sx + rippleX, rFL.sy);
+          ctx.lineTo(rBL.sx + rippleX, rBL.sy);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        const fGrad = ctx.createLinearGradient(0, bFL.sy, 0, rFL.sy);
+        fGrad.addColorStop(0, `rgba(${frontBase}, ${alpha})`);
+        fGrad.addColorStop(0.75, `rgba(${frontBase}, ${alpha * 0.28})`);
+        fGrad.addColorStop(1, `rgba(${frontBase}, 0)`);
+        ctx.fillStyle = fGrad;
+        ctx.beginPath();
+        ctx.moveTo(bFL.sx + rippleX * 0.35, bFL.sy);
+        ctx.lineTo(bFR.sx + rippleX * 0.35, bFR.sy);
+        ctx.lineTo(rFR.sx + rippleX, rFR.sy);
+        ctx.lineTo(rFL.sx + rippleX, rFL.sy);
+        ctx.closePath();
+        ctx.fill();
+
+        if (isGoldGift) {
+          const rf0 = proj(x0 + obs.w * 0.36, y1, 0);
+          const rf1 = proj(x0 + obs.w * 0.64, y1, 0);
+          const rf2 = proj(x0 + obs.w * 0.64, y1, reflH);
+          const rf3 = proj(x0 + obs.w * 0.36, y1, reflH);
+          const ribGrad = ctx.createLinearGradient(0, rf0.sy, 0, rf2.sy);
+          ribGrad.addColorStop(0, `rgba(255, 226, 112, ${alpha * 0.72})`);
+          ribGrad.addColorStop(1, 'rgba(255, 226, 112, 0)');
+          ctx.fillStyle = ribGrad;
+          ctx.beginPath();
+          ctx.moveTo(rf0.sx + rippleX * 0.35, rf0.sy);
+          ctx.lineTo(rf1.sx + rippleX * 0.35, rf1.sy);
+          ctx.lineTo(rf2.sx + rippleX, rf2.sy);
+          ctx.lineTo(rf3.sx + rippleX, rf3.sy);
+          ctx.closePath();
+          ctx.fill();
+        }
+      };
+
+      const renderProjectilePlanarReflection = (b: SpecialBall, alpha: number, rippleX = 0) => {
+        const rp = proj(b.x, b.y, -10);
+        const rad = Math.max(2.5, (b.radius || 7) * 0.92 * rp.persp * renderCam.zoom);
+        const rgb =
+          b.kind === 'freeze'
+            ? '56, 189, 248'
+            : b.kind === 'inferno'
+              ? '251, 146, 60'
+              : b.kind === 'blast'
+                ? '250, 204, 21'
+                : '224, 242, 254';
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = `rgb(${rgb})`;
+        ctx.beginPath();
+        ctx.ellipse(rp.sx + rippleX, rp.sy, rad, rad * 0.56, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+
+      const renderScenePlanarReflections = (baseAlpha: number, rippleAmp: number) => {
+        SNOW_OBSTACLES.forEach((obs, idx) => {
+          const rx = rippleAmp > 0 ? Math.sin(animTime * 3.2 + (obs.y + obs.h) * 0.06) * rippleAmp : 0;
+          renderBlockPlanarReflection(obs, idx, baseAlpha * 0.92, rx);
+        });
+
+        for (const cloneRef of activeClones) {
+          const cp = proj(cloneRef.x, cloneRef.y, 0);
+          const cScale = cp.persp * renderCam.zoom * 1.08;
+          const rx = rippleAmp > 0 ? Math.sin(animTime * 3.2 + cloneRef.y * 0.08) * rippleAmp : 0;
+          ctx.save();
+          ctx.globalAlpha = baseAlpha * 0.65;
+          ctx.translate(cp.sx + rx, cp.sy + 11 * cScale * 0.58);
+          ctx.scale(cScale, -cScale * 0.58);
+          drawHeroCharacter(
+            ctx,
+            getSnowballCharacter(cloneRef.characterId || activeHero.id),
+            0,
+            animTime,
+            false,
+            0,
+            { isClone: true }
+          );
+          ctx.restore();
+        }
+
+        players.forEach((pl) => {
+          if (!pl.alive) return;
+          const isMe = pl.uid === meUid;
+          const velMag = Math.hypot(pl.vx, pl.vy);
+          const facingAngle = facingAngleMap.get(pl.uid) ?? pl.aimAngle;
+          const speedEst = velMag > 6 ? 1 : 0;
+          const bob =
+            speedEst > 0.4
+              ? Math.abs(Math.sin(animTime * 15)) * 5
+              : Math.sin(animTime * 3.5 + pl.x) * 1.4;
+          const foot = proj(pl.x, pl.y, 0);
+          const charScale = foot.persp * renderCam.zoom * 1.08;
+          const rx = rippleAmp > 0 ? Math.sin(animTime * 3.2 + pl.y * 0.08) * rippleAmp : 0;
+
+          ctx.save();
+          ctx.globalAlpha = isOnline && pl.connected === false ? baseAlpha * 0.45 : baseAlpha;
+          ctx.translate(foot.sx + rx, foot.sy + (11 + bob) * charScale * 0.58);
+          ctx.scale(charScale, -charScale * 0.58);
+          drawCharacterBody(pl, isMe, facingAngle, speedEst, true);
+          ctx.restore();
+        });
+
+        for (const b of balls) {
+          const rx = rippleAmp > 0 ? Math.sin(animTime * 4.1 + b.y * 0.09) * rippleAmp : 0;
+          renderProjectilePlanarReflection(b, baseAlpha * 0.85, rx);
+        }
+      };
+
+      // 3c. Glossy Ice Floor Planar Reflections (subtle specular reflection across tiled ice)
+      renderScenePlanarReflections(0.16, 0);
+
+      // Fresnel glaze over floor reflections so they sit naturally inside the glossy ice surface
+      const iceGlaze = ctx.createLinearGradient(0, iTL.sy, 0, iBL.sy);
+      iceGlaze.addColorStop(0, 'rgba(214, 238, 255, 0.14)');
+      iceGlaze.addColorStop(0.5, 'rgba(240, 249, 255, 0.08)');
+      iceGlaze.addColorStop(1, 'rgba(255, 255, 255, 0.02)');
+      ctx.fillStyle = iceGlaze;
+      ctx.fillRect(0, iTL.sy - 20, viewW, iBL.sy - iTL.sy + 40);
+
+      // 4. Recessed Frozen Water / Ice-Pond Refill Zones (high-contrast planar mirror!)
       for (const drift of SNOW_DRIFTS) {
         const half = drift.r * 0.96;
         const dx0 = drift.x - half;
@@ -1946,8 +2050,12 @@ export function SnowballFightArena({
         const dBR = proj(dx1, dy1, -6);
         const dBL = proj(dx0, dy1, -6);
 
-        // Recessed icy top water floor
-        ctx.fillStyle = '#20A4F3';
+        // Deep glacial mirror pond gradient
+        const pondGrad = ctx.createLinearGradient(wTL.sx, wTL.sy, wBR.sx, wBR.sy);
+        pondGrad.addColorStop(0, '#0E7BC4');
+        pondGrad.addColorStop(0.45, '#1FA6F5');
+        pondGrad.addColorStop(1, '#1282CE');
+        ctx.fillStyle = pondGrad;
         ctx.beginPath();
         ctx.moveTo(wTL.sx, wTL.sy);
         ctx.lineTo(wTR.sx, wTR.sy);
@@ -1957,7 +2065,7 @@ export function SnowballFightArena({
         ctx.fill();
 
         // Dark recessed back lip wall
-        ctx.fillStyle = '#0D6BA8';
+        ctx.fillStyle = '#0B5A91';
         ctx.beginPath();
         ctx.moveTo(wTL.sx, wTL.sy);
         ctx.lineTo(wTR.sx, wTR.sy);
@@ -1966,7 +2074,51 @@ export function SnowballFightArena({
         ctx.closePath();
         ctx.fill();
 
-        // White snowy border rim around pond
+        // Clipped high-contrast liquid-mirror planar reflection pass inside this pond
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(wTL.sx, wTL.sy);
+        ctx.lineTo(wTR.sx, wTR.sy);
+        ctx.lineTo(wBR.sx, wBR.sy);
+        ctx.lineTo(wBL.sx, wBL.sy);
+        ctx.closePath();
+        ctx.clip();
+
+        renderScenePlanarReflections(0.44, 1.45);
+
+        // Translucent Fresnel sky sheen across water surface
+        const sheenGrad = ctx.createLinearGradient(wTL.sx, wTL.sy, wBL.sx, wBL.sy);
+        sheenGrad.addColorStop(0, 'rgba(186, 230, 253, 0.28)');
+        sheenGrad.addColorStop(0.5, 'rgba(14, 116, 144, 0.08)');
+        sheenGrad.addColorStop(1, 'rgba(12, 74, 110, 0.22)');
+        ctx.fillStyle = sheenGrad;
+        ctx.beginPath();
+        ctx.moveTo(wTL.sx, wTL.sy);
+        ctx.lineTo(wTR.sx, wTR.sy);
+        ctx.lineTo(wBR.sx, wBR.sy);
+        ctx.lineTo(wBL.sx, wBL.sy);
+        ctx.closePath();
+        ctx.fill();
+
+        // Inner animated caustic ripple lines projected onto mirror pond
+        const wave = Math.sin(animTime * 3 + drift.x) * 4;
+        const s1a = proj(dx0 + 12 + wave, dy0 + half * 0.65, 0);
+        const s1b = proj(dx1 - 20 + wave, dy0 + half * 0.65, 0);
+        const s2a = proj(dx0 + 20 - wave, dy0 + half * 1.3, 0);
+        const s2b = proj(dx1 - 12 - wave, dy0 + half * 1.3, 0);
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.52)';
+        ctx.lineWidth = Math.max(1.3, 2.0 * renderCam.zoom);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(s1a.sx, s1a.sy);
+        ctx.lineTo(s1b.sx, s1b.sy);
+        ctx.moveTo(s2a.sx, s2a.sy);
+        ctx.lineTo(s2b.sx, s2b.sy);
+        ctx.stroke();
+
+        ctx.restore();
+
+        // Crisp crystalline beveled rim around pond
         ctx.strokeStyle = '#FFFFFF';
         ctx.lineWidth = Math.max(1.8, 3 * wBL.persp * renderCam.zoom);
         ctx.beginPath();
@@ -1977,20 +2129,11 @@ export function SnowballFightArena({
         ctx.closePath();
         ctx.stroke();
 
-        // Inner animated water shimmer lines projected onto pond
-        const wave = Math.sin(animTime * 3 + drift.x) * 4;
-        const s1a = proj(dx0 + 12 + wave, dy0 + half * 0.65, 0);
-        const s1b = proj(dx1 - 20 + wave, dy0 + half * 0.65, 0);
-        const s2a = proj(dx0 + 20 - wave, dy0 + half * 1.3, 0);
-        const s2b = proj(dx1 - 12 - wave, dy0 + half * 1.3, 0);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
-        ctx.lineWidth = Math.max(1.4, 2.2 * renderCam.zoom);
-        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.58)';
+        ctx.lineWidth = Math.max(0.9, 1.3 * wBL.persp * renderCam.zoom);
         ctx.beginPath();
-        ctx.moveTo(s1a.sx, s1a.sy);
-        ctx.lineTo(s1b.sx, s1b.sy);
-        ctx.moveTo(s2a.sx, s2a.sy);
-        ctx.lineTo(s2b.sx, s2b.sy);
+        ctx.moveTo(dTL.sx, dTL.sy);
+        ctx.lineTo(dTR.sx, dTR.sy);
         ctx.stroke();
 
         const lbl = proj(drift.x, dy1 - 10, 0);
@@ -2066,6 +2209,7 @@ export function SnowballFightArena({
       drawCastleBox(ARENA_WIDTH * 0.5 - 24, 2, 48, 26, 32);
       drawCastleBox(ARENA_WIDTH * 0.5 - 34, -2, 16, 32, 48);
       drawCastleBox(ARENA_WIDTH * 0.5 + 18, -2, 16, 32, 48);
+      }
 
       // 4.5 Active ability zones projected flat onto the angled floor plane
       for (const z of activeZones) {
@@ -2151,34 +2295,36 @@ export function SnowballFightArena({
       type Drawable = { sortY: number; draw: () => void };
       const drawables: Drawable[] = [];
 
-      SNOW_OBSTACLES.forEach((obs, idx) => {
-        drawables.push({
-          sortY: obs.y + obs.h,
-          draw: () => drawExtrudedBlock(obs, idx, renderCam),
+      if (!three3d) {
+        SNOW_OBSTACLES.forEach((obs, idx) => {
+          drawables.push({
+            sortY: obs.y + obs.h,
+            draw: () => drawExtrudedBlock(obs, idx, renderCam),
+          });
         });
-      });
 
-      for (const cloneRef of activeClones) {
-        drawables.push({
-          sortY: cloneRef.y + 8,
-          draw: () => {
-            const cp = proj(cloneRef.x, cloneRef.y, 0);
-            const cScale = cp.persp * renderCam.zoom * 1.08;
-            ctx.save();
-            ctx.translate(cp.sx, cp.sy - 11 * cScale);
-            ctx.scale(cScale, cScale);
-            drawHeroCharacter(
-              ctx,
-              getSnowballCharacter(cloneRef.characterId || activeHero.id),
-              0,
-              animTime,
-              false,
-              0,
-              { isClone: true }
-            );
-            ctx.restore();
-          },
-        });
+        for (const cloneRef of activeClones) {
+          drawables.push({
+            sortY: cloneRef.y + 8,
+            draw: () => {
+              const cp = proj(cloneRef.x, cloneRef.y, 0);
+              const cScale = cp.persp * renderCam.zoom * 1.08;
+              ctx.save();
+              ctx.translate(cp.sx, cp.sy - 11 * cScale);
+              ctx.scale(cScale, cScale);
+              drawHeroCharacter(
+                ctx,
+                getSnowballCharacter(cloneRef.characterId || activeHero.id),
+                0,
+                animTime,
+                false,
+                0,
+                { isClone: true }
+              );
+              ctx.restore();
+            },
+          });
+        }
       }
 
       players.forEach((pl) => {
@@ -2189,12 +2335,14 @@ export function SnowballFightArena({
         });
       });
 
-      // Elevated projectiles depth-sorted so balls behind tall blocks render behind them!
-      for (const b of balls) {
-        drawables.push({
-          sortY: b.y + 6,
-          draw: () => drawSpecialProjectile(ctx, proj, b, renderCam.zoom, animTime),
-        });
+      // Elevated projectiles depth-sorted (kept in 2D only when WebGL fallback is inactive, or for special VFX trails)
+      if (!three3d) {
+        for (const b of balls) {
+          drawables.push({
+            sortY: b.y + 6,
+            draw: () => drawSpecialProjectile(ctx, proj, b, renderCam.zoom, animTime),
+          });
+        }
       }
 
       drawables.sort((a, b) => a.sortY - b.sortY);
@@ -3987,6 +4135,8 @@ export function SnowballFightArena({
     return () => {
       ro.disconnect();
       cancelAnimationFrame(rafId);
+      threeUnprojectRef.current = null;
+      three3d?.dispose();
     };
   }, [isOnline, onlineUid, onOnlineInput, modeId, localPlayerName, runKey, gameInput, activeHero, shieldDef]);
 
@@ -4005,13 +4155,16 @@ export function SnowballFightArena({
       const rect = e.currentTarget.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      const { wx, wy } = unprojectScreenToWorld(
-        sx,
-        sy,
-        cameraRef.current,
-        rect.width,
-        rect.height
-      );
+      const pt3 = threeUnprojectRef.current ? threeUnprojectRef.current(sx, sy) : null;
+      const { wx, wy } = pt3
+        ? { wx: pt3.x, wy: pt3.y }
+        : unprojectScreenToWorld(
+            sx,
+            sy,
+            cameraRef.current,
+            rect.width,
+            rect.height
+          );
       const portalAb = activeHero.abilities[portalModeRef.current];
       if (isOnline) {
         if (portalAb) onOnlineAbilityRef.current?.(portalAb.id, wx, wy);
@@ -4154,6 +4307,7 @@ export function SnowballFightArena({
     >
       {/* Full-bleed edge-to-edge bright sky & floating snow island viewport */}
       <div ref={containerRef} className="relative w-full h-full overflow-hidden touch-none">
+        <div ref={threeMountRef} className="absolute inset-0 pointer-events-none" />
         <canvas
           ref={canvasRef}
           onPointerDown={handleCanvasPointerDown}
@@ -4162,7 +4316,7 @@ export function SnowballFightArena({
           onPointerCancel={handleCanvasPointerUp}
           onPointerLeave={handleCanvasPointerLeave}
           onLostPointerCapture={handleCanvasPointerUp}
-          className="w-full h-full block cursor-crosshair touch-none"
+          className="relative z-10 w-full h-full block cursor-crosshair touch-none"
         />
 
         {/* Portal Destination Selector Banner (Jossy / Kweku Bonsam) */}
@@ -4789,6 +4943,9 @@ export function SnowballFightArena({
         <RotateToLandscapePrompt
           visible={landscape.isPortraitMobile}
           onRetryLock={landscape.attemptLandscapeLock}
+          lockStatus={landscape.lockStatus}
+          lockMessage={landscape.lockMessage}
+          isLocking={landscape.isLocking}
         />
       </div>
     </MobileGameShell>

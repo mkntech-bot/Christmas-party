@@ -197,10 +197,6 @@ export function GameDetailPage({
           }}
           onExit={() => socket.clearSnowballState()}
         />
-        <RotateToLandscapePrompt
-          visible={landscape.isPortraitMobile}
-          onRetryLock={landscape.attemptLandscapeLock}
-        />
       </>
     );
   }
@@ -246,10 +242,6 @@ export function GameDetailPage({
               }}
               onMatchEnd={(coins) => progress.awardCoins(coins)}
               onExit={exit}
-            />
-            <RotateToLandscapePrompt
-              visible={landscape.isPortraitMobile}
-              onRetryLock={landscape.attemptLandscapeLock}
             />
           </>
         )}
@@ -798,6 +790,9 @@ export function GameDetailPage({
       <RotateToLandscapePrompt
         visible={landscape.isPortraitMobile}
         onRetryLock={landscape.attemptLandscapeLock}
+        lockStatus={landscape.lockStatus}
+        lockMessage={landscape.lockMessage}
+        isLocking={landscape.isLocking}
       />
     </div>
   );
