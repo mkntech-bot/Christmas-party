@@ -4147,7 +4147,12 @@ export function SnowballFightArena({
       rafId = requestAnimationFrame(tick);
     };
 
-    setLoadState({ progress: 4, stageLabel: 'Preparing the battlefield...', ready: false });
+    setLoadState({
+      progress: 4,
+      stageLabel: 'Preparing the battlefield...',
+      ready: false,
+      failed: false,
+    });
 
     const buildInitialSyncState = () => {
       const players =
