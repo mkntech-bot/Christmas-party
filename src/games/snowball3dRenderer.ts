@@ -22,6 +22,8 @@ import {
   createWaterPondPbrTextures,
   createWoodPbrTextures,
   detectSoftwareGl,
+  isLowPowerDevice,
+  isMobileDevice,
   disposeObject3D,
   mulberry32,
 } from './threePbrKit.ts';
@@ -776,7 +778,8 @@ function buildCompositeBotRig(
 }
 
 export function createSnowball3DRenderer(mount: HTMLElement): Snowball3DRendererHandle | null {
-  const isSoftwareGl = detectSoftwareGl();
+  const isMobile = isMobileDevice();
+  const isSoftwareGl = detectSoftwareGl() || isLowPowerDevice();
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = createPbrRenderer(mount, isSoftwareGl, false);
@@ -805,7 +808,7 @@ export function createSnowball3DRenderer(mount: HTMLElement): Snowball3DRenderer
   sunLight.position.set(-22, 34, 24);
   if (!isSoftwareGl) {
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
     sunLight.shadow.camera.near = 6;
     sunLight.shadow.camera.far = 96;
     const d = 32;
@@ -1407,7 +1410,7 @@ export function createSnowball3DRenderer(mount: HTMLElement): Snowball3DRenderer
     renderer.render(scene, camera);
   };
 
-  if (!isSoftwareGl) {
+  if (!isSoftwareGl && !isMobile) {
     try {
       renderer.compile(scene, camera);
     } catch {
