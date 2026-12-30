@@ -2788,8 +2788,8 @@ export function SnowballFightArena({
                   const predictionSeconds = snapshotElapsedMs / 1000;
                   return {
                     ...player,
-                    x: Math.max(19, Math.min(960 - 19, player.x + velocityX * predictionSeconds)),
-                    y: Math.max(19, Math.min(560 - 19, player.y + velocityY * predictionSeconds)),
+                    x: Math.max(19, Math.min(ARENA_WIDTH - 19, player.x + velocityX * predictionSeconds)),
+                    y: Math.max(19, Math.min(ARENA_HEIGHT - 19, player.y + velocityY * predictionSeconds)),
                     aimAngle: resolvedAim,
                   };
                 }
