@@ -8,6 +8,10 @@ interface SnowballLoadingScreenProps {
   stageLabel: string;
   /** True once the 3D environment, assets, characters, and first frame are completely ready. */
   ready: boolean;
+  /** True when 3D initialization failed; never silently reveal the 2D fallback. */
+  failed?: boolean;
+  /** Retry 3D initialization after a failure. */
+  onRetry?: () => void;
   /** Match mode label shown quietly beneath the title (optional). */
   modeLabel?: string;
 }
@@ -50,6 +54,8 @@ export function SnowballLoadingScreen({
   progress,
   stageLabel,
   ready,
+  failed = false,
+  onRetry,
   modeLabel,
 }: SnowballLoadingScreenProps) {
   const [unmounted, setUnmounted] = useState(false);
@@ -75,7 +81,7 @@ export function SnowballLoadingScreen({
     <div
       role="status"
       aria-live="polite"
-      aria-label={`Loading Snowball Fight: ${clampedPct}%`}
+      aria-label={failed ? 'Snowball Fight 3D loading failed' : `Loading Snowball Fight: ${clampedPct}%`}
       className={`fixed inset-0 z-[60] overflow-hidden flex items-center justify-center select-none transition-all duration-[420ms] ease-out ${
         ready ? 'opacity-0 scale-[1.025] pointer-events-none' : 'opacity-100 scale-100'
       }`}
@@ -180,7 +186,8 @@ export function SnowballLoadingScreen({
           )}
         </div>
 
-        {/* Smooth genuine progress bar */}
+        {/* Keep progress visible while loading; show a clear retry state on failure. */}
+        {!failed ? (
         <div className="w-full space-y-2">
           <div className="relative h-4 w-full rounded-full bg-[#071529]/95 border-2 border-[#7dd3fc]/45 overflow-hidden shadow-[inset_0_2px_6px_rgba(0,0,0,0.65),0_4px_16px_rgba(0,0,0,0.35)]">
             <div
@@ -210,6 +217,23 @@ export function SnowballLoadingScreen({
             </span>
           </div>
         </div>
+        ) : (
+          <div className="w-full flex flex-col items-center gap-3 rounded-2xl border border-rose-300/35 bg-[#071529]/75 p-4">
+            <p className="text-sm font-bold text-rose-100">The 3D battlefield could not be started.</p>
+            <p className="text-xs leading-relaxed text-slate-300">
+              Your device or browser may have blocked WebGL, or it may not have enough available graphics memory.
+            </p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="mt-1 rounded-xl border border-sky-200/50 bg-sky-500/20 px-5 py-2.5 text-sm font-black text-white transition-colors hover:bg-sky-500/35"
+              >
+                Retry 3D Loading
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
