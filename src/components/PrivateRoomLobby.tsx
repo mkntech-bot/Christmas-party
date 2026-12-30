@@ -98,9 +98,15 @@ export function PrivateRoomLobby({
 
   useEffect(() => {
     if (initialRoomCode) {
-      setJoinCode(initialRoomCode.toUpperCase());
+      const clean = initialRoomCode.trim().toUpperCase();
+      setJoinCode(clean);
+      if (joinOnly && !/^[A-Z0-9]{6}$/.test(clean)) {
+        setJoinError('This invitation link has an invalid room code. Enter a valid 6-character code.');
+      } else {
+        setJoinError(null);
+      }
     }
-  }, [initialRoomCode]);
+  }, [initialRoomCode, joinOnly]);
 
   useEffect(() => {
     if (myRoomPlayer?.characterId) {
@@ -335,7 +341,7 @@ export function PrivateRoomLobby({
                 disabled={!authenticated}
                 className="game-btn-blue w-full py-4 rounded-2xl text-sm font-black uppercase tracking-[0.08em] text-white party-stroke-text disabled:opacity-50"
               >
-                Join
+                Join Room
               </button>
               {onBack && (
                 <button

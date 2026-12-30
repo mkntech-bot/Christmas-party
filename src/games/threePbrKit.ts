@@ -376,6 +376,219 @@ export function createIceTilePbrTextures(
   return bundlePbr(aC, rC, bC, repeatX, repeatY, maxAniso);
 }
 
+/**
+ * Realistic dark blue-grey / slate-grey frozen winter earth arena floor with subtle
+ * glossy icy patches, natural grit/frost cracks, and sparse thin wind-dusted snow so
+ * white snowballs stand out clearly while travelling across the battlefield.
+ */
+export function createFrozenArenaGroundPbrTextures(
+  repeatX: number,
+  repeatY: number,
+  maxAniso: number
+): PbrTextureSet {
+  const s = 256;
+  const [aC, a] = makeCanvas(s, s);
+  const [rC, r] = makeCanvas(s, s);
+  const [bC, b] = makeCanvas(s, s);
+  const rng = mulberry32(9021);
+
+  // Base: rich dark slate-blue frozen winter earth (strong contrast against white snowballs)
+  a.fillStyle = '#303f52';
+  a.fillRect(0, 0, s, s);
+  // Rough matte earth default
+  r.fillStyle = '#d8d8d8';
+  r.fillRect(0, 0, s, s);
+  // Neutral mid height bump
+  b.fillStyle = '#8a8a8a';
+  b.fillRect(0, 0, s, s);
+
+  // Tile-safe helper so radial blotches wrap seamlessly across texture edges
+  const wrapDraw = (cx: number, cy: number, rad: number, draw: (ox: number, oy: number) => void) => {
+    for (const dx of [-s, 0, s]) {
+      for (const dy of [-s, 0, s]) {
+        const ox = cx + dx;
+        const oy = cy + dy;
+        if (ox + rad < 0 || ox - rad > s || oy + rad < 0 || oy - rad > s) continue;
+        draw(ox, oy);
+      }
+    }
+  };
+
+  // 1. Broad permafrost soil mottling (subtle slate-blue & cool charcoal depth)
+  for (let i = 0; i < 42; i++) {
+    const cx = rng() * s;
+    const cy = rng() * s;
+    const rad = 18 + rng() * 36;
+    const darker = rng() > 0.45;
+    wrapDraw(cx, cy, rad, (ox, oy) => {
+      const g = a.createRadialGradient(ox, oy, 2, ox, oy, rad);
+      if (darker) {
+        g.addColorStop(0, 'rgba(32, 44, 60, 0.55)');
+        g.addColorStop(1, 'rgba(32, 44, 60, 0)');
+      } else {
+        g.addColorStop(0, 'rgba(64, 82, 104, 0.45)');
+        g.addColorStop(1, 'rgba(64, 82, 104, 0)');
+      }
+      a.fillStyle = g;
+      a.beginPath();
+      a.arc(ox, oy, rad, 0, Math.PI * 2);
+      a.fill();
+
+      const bg = b.createRadialGradient(ox, oy, 2, ox, oy, rad);
+      const bv = darker ? 110 : 158;
+      bg.addColorStop(0, `rgba(${bv},${bv},${bv},0.32)`);
+      bg.addColorStop(1, `rgba(${bv},${bv},${bv},0)`);
+      b.fillStyle = bg;
+      b.beginPath();
+      b.arc(ox, oy, rad, 0, Math.PI * 2);
+      b.fill();
+    });
+  }
+
+  // 2. Irregular smooth icy glaze patches (dark blue-slate black ice + glossy roughness)
+  for (let i = 0; i < 14; i++) {
+    const cx = rng() * s;
+    const cy = rng() * s;
+    const rx = 14 + rng() * 26;
+    const ry = 10 + rng() * 20;
+    const rot = rng() * Math.PI;
+    const maxR = Math.max(rx, ry) + 4;
+    wrapDraw(cx, cy, maxR, (ox, oy) => {
+      a.save();
+      a.translate(ox, oy);
+      a.rotate(rot);
+      a.scale(rx / maxR, ry / maxR);
+      const ig = a.createRadialGradient(0, 0, 2, 0, 0, maxR);
+      ig.addColorStop(0, 'rgba(42, 66, 92, 0.62)');
+      ig.addColorStop(0.68, 'rgba(54, 82, 112, 0.42)');
+      ig.addColorStop(1, 'rgba(54, 82, 112, 0)');
+      a.fillStyle = ig;
+      a.beginPath();
+      a.arc(0, 0, maxR, 0, Math.PI * 2);
+      a.fill();
+      a.restore();
+
+      // Low roughness inside ice patches so sunlight glints realistically off frozen puddles
+      r.save();
+      r.translate(ox, oy);
+      r.rotate(rot);
+      r.scale(rx / maxR, ry / maxR);
+      const rg = r.createRadialGradient(0, 0, 2, 0, 0, maxR);
+      rg.addColorStop(0, 'rgba(54, 54, 54, 0.85)');
+      rg.addColorStop(0.7, 'rgba(78, 78, 78, 0.55)');
+      rg.addColorStop(1, 'rgba(78, 78, 78, 0)');
+      r.fillStyle = rg;
+      r.beginPath();
+      r.arc(0, 0, maxR, 0, Math.PI * 2);
+      r.fill();
+      r.restore();
+
+      // Slightly recessed & smoother surface in bump map
+      b.save();
+      b.translate(ox, oy);
+      b.rotate(rot);
+      b.scale(rx / maxR, ry / maxR);
+      const bg = b.createRadialGradient(0, 0, 2, 0, 0, maxR);
+      bg.addColorStop(0, 'rgba(116, 116, 116, 0.5)');
+      bg.addColorStop(1, 'rgba(116, 116, 116, 0)');
+      b.fillStyle = bg;
+      b.beginPath();
+      b.arc(0, 0, maxR, 0, Math.PI * 2);
+      b.fill();
+      b.restore();
+    });
+  }
+
+  // 3. Sparse thin wind-dusted snow patches (kept subtle cool frost-grey so white snowballs pop!)
+  for (let i = 0; i < 18; i++) {
+    const cx = rng() * s;
+    const cy = rng() * s;
+    const rx = 10 + rng() * 24;
+    const ry = 5 + rng() * 11;
+    const rot = (rng() - 0.5) * 0.7;
+    const maxR = Math.max(rx, ry) + 2;
+    wrapDraw(cx, cy, maxR, (ox, oy) => {
+      a.save();
+      a.translate(ox, oy);
+      a.rotate(rot);
+      a.scale(rx / maxR, ry / maxR);
+      const sg = a.createRadialGradient(0, 0, 1, 0, 0, maxR);
+      sg.addColorStop(0, 'rgba(168, 192, 214, 0.28)');
+      sg.addColorStop(0.55, 'rgba(136, 162, 186, 0.16)');
+      sg.addColorStop(1, 'rgba(136, 162, 186, 0)');
+      a.fillStyle = sg;
+      a.beginPath();
+      a.arc(0, 0, maxR, 0, Math.PI * 2);
+      a.fill();
+      a.restore();
+
+      r.save();
+      r.translate(ox, oy);
+      r.rotate(rot);
+      r.scale(rx / maxR, ry / maxR);
+      const srg = r.createRadialGradient(0, 0, 1, 0, 0, maxR);
+      srg.addColorStop(0, 'rgba(225, 225, 225, 0.55)');
+      srg.addColorStop(1, 'rgba(225, 225, 225, 0)');
+      r.fillStyle = srg;
+      r.beginPath();
+      r.arc(0, 0, maxR, 0, Math.PI * 2);
+      r.fill();
+      r.restore();
+    });
+  }
+
+  // 4. Fine frozen earth grit, pebbles & micro-roughness texture
+  for (let i = 0; i < 1100; i++) {
+    const x = rng() * s;
+    const y = rng() * s;
+    const sz = 1 + rng() * 2.1;
+    const roll = rng();
+    if (roll < 0.45) {
+      a.fillStyle = 'rgba(22, 31, 44, 0.34)';
+      b.fillStyle = 'rgba(92, 92, 92, 0.42)';
+    } else if (roll < 0.82) {
+      a.fillStyle = 'rgba(84, 102, 124, 0.28)';
+      b.fillStyle = 'rgba(176, 176, 176, 0.45)';
+    } else {
+      // Tiny sparkling frost grain speck
+      a.fillStyle = 'rgba(182, 206, 228, 0.26)';
+      b.fillStyle = 'rgba(205, 205, 205, 0.48)';
+    }
+    a.fillRect(x, y, sz, sz);
+    b.fillRect(x, y, sz, sz);
+  }
+
+  // 5. Subtle hairline frost cracks & ice fissure veins
+  for (let i = 0; i < 36; i++) {
+    const x0 = rng() * s;
+    const y0 = rng() * s;
+    const ang = rng() * Math.PI * 2;
+    const len = 10 + rng() * 24;
+    const xm = x0 + Math.cos(ang + (rng() - 0.5) * 0.45) * (len * 0.52);
+    const ym = y0 + Math.sin(ang + (rng() - 0.5) * 0.45) * (len * 0.52);
+    const x1 = x0 + Math.cos(ang) * len;
+    const y1 = y0 + Math.sin(ang) * len;
+
+    a.strokeStyle = rng() > 0.35 ? 'rgba(18, 28, 40, 0.32)' : 'rgba(154, 192, 222, 0.22)';
+    a.lineWidth = 0.8 + rng() * 0.6;
+    a.beginPath();
+    a.moveTo(x0, y0);
+    a.lineTo(xm, ym);
+    a.lineTo(x1, y1);
+    a.stroke();
+
+    b.strokeStyle = 'rgba(55, 55, 55, 0.45)';
+    b.lineWidth = 1.0;
+    b.beginPath();
+    b.moveTo(x0, y0);
+    b.lineTo(xm, ym);
+    b.lineTo(x1, y1);
+    b.stroke();
+  }
+
+  return bundlePbr(aC, rC, bC, repeatX, repeatY, maxAniso);
+}
+
 /** Natural carved wood planks with linear grain roughness & bump. */
 export function createWoodPbrTextures(
   baseHex: string,

@@ -183,7 +183,18 @@ export function MultiplayerPage({
           selectedModeId={selectedModeId}
           initialRoomCode={initialRoomCode}
           joinOnly
-          onBack={() => onNavigate({ page: 'home' })}
+          onBack={() => {
+            try {
+              const url = new URL(window.location.href);
+              if (url.searchParams.has('room')) {
+                url.searchParams.delete('room');
+                window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+              }
+            } catch {
+              // Ignore history errors in restricted frames
+            }
+            onNavigate({ page: 'home' });
+          }}
           connected={socket.connected}
           authenticated={socket.authenticated}
           onlineCount={socket.onlineCount}

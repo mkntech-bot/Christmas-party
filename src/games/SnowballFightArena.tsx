@@ -1845,7 +1845,7 @@ export function SnowballFightArena({
           const q2 = proj(xEnd, yEnd, 0);
           const q3 = proj(gx, yEnd, 0);
           const alt = (gx / TILE + gy / TILE) % 2 === 0;
-          ctx.fillStyle = alt ? '#F8FCFF' : '#E5F2FF';
+          ctx.fillStyle = alt ? '#34475d' : '#2c3d51';
           ctx.beginPath();
           ctx.moveTo(q0.sx, q0.sy);
           ctx.lineTo(q1.sx, q1.sy);
@@ -1853,8 +1853,8 @@ export function SnowballFightArena({
           ctx.lineTo(q3.sx, q3.sy);
           ctx.closePath();
           ctx.fill();
-          ctx.strokeStyle = 'rgba(92, 158, 218, 0.36)';
-          ctx.lineWidth = Math.max(0.8, 1.3 * q0.persp * renderCam.zoom);
+          ctx.strokeStyle = 'rgba(130, 168, 204, 0.16)';
+          ctx.lineWidth = Math.max(0.7, 1.0 * q0.persp * renderCam.zoom);
           ctx.stroke();
         }
       }
@@ -4915,12 +4915,13 @@ export function SnowballFightArena({
           </div>
         )}
 
-        {/* Complete Multiplayer & Solo Match-End Screen */}
+        {/* Complete Multiplayer & Solo Match-End Screen (compact mobile layout, pinned buttons) */}
         {hud.winner && (() => {
           const isDraw = hud.winnerKind === 'draw';
           const isTeamWin = hud.winnerKind === 'team';
           const myUidKey = isOnline && onlineUid ? onlineUid : 'you';
-          const meRow = hud.scoreboard.find((r) => r.uid === myUidKey);
+          const meRankIdx = hud.scoreboard.findIndex((r) => r.uid === myUidKey);
+          const meRow = meRankIdx >= 0 ? hud.scoreboard[meRankIdx] : undefined;
           const iWon = isDraw
             ? false
             : isTeamWin
@@ -4928,26 +4929,38 @@ export function SnowballFightArena({
               : hud.winnerUid === myUidKey;
 
           return (
-            <div className="absolute inset-0 z-40 bg-[rgba(6,18,40,0.78)] flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-              <div className="max-w-md w-full party-card rounded-[30px] p-5 sm:p-6 text-center space-y-4 my-auto shadow-[0_24px_60px_rgba(0,0,0,0.55)]">
-                {/* Match Victory / Draw Badge */}
-                <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#1C66BD] border-2 border-[#0B2852] text-[#FFE46B] text-[10px] font-black uppercase tracking-[0.18em]">
-                  {isDraw ? (
-                    <Users className="w-3.5 h-3.5" />
-                  ) : (
-                    <Trophy className="w-3.5 h-3.5" />
-                  )}
-                  {isDraw ? 'Match Draw' : isTeamWin ? 'Team Victory' : 'Match Complete'}
-                </div>
+            <div className="absolute inset-0 z-40 bg-[rgba(6,18,40,0.78)] flex items-center justify-center p-2 sm:p-5 overflow-hidden">
+              <div className="max-w-md [@media(max-height:460px)]:max-w-xl w-full max-h-[calc(100dvh-16px)] sm:max-h-[calc(100dvh-40px)] flex flex-col party-card rounded-[22px] sm:rounded-[30px] p-3 sm:p-6 [@media(max-height:460px)]:p-3 text-center gap-2 sm:gap-3.5 [@media(max-height:460px)]:gap-2 shadow-[0_24px_60px_rgba(0,0,0,0.55)] overflow-hidden">
+                {/* Compact Header: Badge, Winner Headline, Player Rank & Coins */}
+                <div className="shrink-0 space-y-1 [@media(max-height:460px)]:space-y-0.5">
+                  <div className="flex items-center justify-center flex-wrap gap-1.5">
+                    <div className="inline-flex items-center gap-1 px-2.5 py-0.5 sm:px-3.5 sm:py-1 rounded-full bg-[#1C66BD] border-2 border-[#0B2852] text-[#FFE46B] text-[9px] sm:text-[10px] font-black uppercase tracking-[0.16em]">
+                      {isDraw ? (
+                        <Users className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                      ) : (
+                        <Trophy className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                      )}
+                      {isDraw ? 'Match Draw' : isTeamWin ? 'Team Victory' : 'Match Complete'}
+                    </div>
+                    {meRankIdx >= 0 && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#0F2A52] border border-[#38bdf8]/60 text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-[#e0f2fe] tabular-nums">
+                        Rank #{meRankIdx + 1} / {hud.scoreboard.length}
+                      </span>
+                    )}
+                    {hud.coinsEarned > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 rounded-full bg-[#fef3c7] border border-[#f59e0b] text-[9px] sm:text-xs font-black text-[#92400e] tabular-nums">
+                        <Star className="w-3 h-3 fill-current" />
+                        +{hud.coinsEarned} Coins
+                      </span>
+                    )}
+                  </div>
 
-                {/* Winner Headline */}
-                <div className="space-y-1">
-                  <h3 className="font-display text-3xl sm:text-4xl font-bold text-[#102B54] leading-tight">
+                  <h3 className="font-display text-2xl sm:text-4xl [@media(max-height:460px)]:text-xl font-bold text-[#102B54] leading-tight">
                     {hud.winner}
                   </h3>
                   {!isDraw && (
                     <p
-                      className={`text-xs font-black uppercase tracking-wider ${
+                      className={`text-[10px] sm:text-xs font-black uppercase tracking-wider ${
                         iWon ? 'text-[#15803d]' : 'text-[#475569]'
                       }`}
                     >
@@ -4962,15 +4975,8 @@ export function SnowballFightArena({
                   )}
                 </div>
 
-                {hud.coinsEarned > 0 && (
-                  <p className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#fef3c7] border border-[#f59e0b] text-xs font-black text-[#92400e]">
-                    <Star className="w-3.5 h-3.5 fill-current" />
-                    +{hud.coinsEarned} Coins Earned!
-                  </p>
-                )}
-
-                {/* Ranked Scoreboard with Heroes, Teams, Scores & KOs */}
-                <div className="space-y-1.5 text-left bg-[#DCEEFF] border-2 border-[#163A6B]/25 rounded-2xl p-2.5 max-h-[40vh] overflow-y-auto">
+                {/* Independently Scrollable Ranked Scoreboard */}
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-1 sm:space-y-1.5 text-left bg-[#DCEEFF] border-2 border-[#163A6B]/25 rounded-2xl p-1.5 sm:p-2.5 max-h-[38vh] [@media(max-height:460px)]:max-h-[36dvh] sm:max-h-[40vh]">
                   {hud.scoreboard.map((row, idx) => {
                     const isMeRow = row.uid === myUidKey;
                     const isWinnerRow = isTeamWin
@@ -4982,7 +4988,7 @@ export function SnowballFightArena({
                     return (
                       <div
                         key={row.uid}
-                        className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 border ${
+                        className={`flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 sm:px-2.5 sm:py-2 border ${
                           isWinnerRow
                             ? 'bg-[#fef9c3] border-[#eab308]'
                             : isMeRow
@@ -4990,9 +4996,9 @@ export function SnowballFightArena({
                               : 'bg-white/75 border-[#163A6B]/12'
                         }`}
                       >
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                           <span
-                            className={`w-6 h-6 rounded-lg text-[11px] font-black flex items-center justify-center shrink-0 tabular-nums ${
+                            className={`w-5 h-5 sm:w-6 sm:h-6 rounded-lg text-[10px] sm:text-[11px] font-black flex items-center justify-center shrink-0 tabular-nums ${
                               idx === 0
                                 ? 'bg-[#eab308] text-[#422006]'
                                 : idx === 1
@@ -5008,31 +5014,31 @@ export function SnowballFightArena({
                             <CharacterPreview
                               character={heroDef}
                               size="sm"
-                              className="!w-8 !h-8 shrink-0 border-[#163A6B]/30"
+                              className="!w-6 !h-6 sm:!w-8 sm:!h-8 shrink-0 border-[#163A6B]/30"
                             />
                           )}
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-xs font-black text-[#0F2A52] truncate max-w-[115px] sm:max-w-[140px]">
+                            <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
+                              <span className="text-[11px] sm:text-xs font-black text-[#0F2A52] truncate max-w-[115px] sm:max-w-[150px]">
                                 {row.name}
                               </span>
                               {isMeRow && (
-                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-[#0284c7] text-white">
+                                <span className="text-[8px] sm:text-[9px] font-black uppercase px-1 py-0.5 sm:px-1.5 rounded bg-[#0284c7] text-white">
                                   You
                                 </span>
                               )}
                               {isWinnerRow && (
-                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-[#ca8a04] text-white">
+                                <span className="text-[8px] sm:text-[9px] font-black uppercase px-1 py-0.5 sm:px-1.5 rounded bg-[#ca8a04] text-white">
                                   Win
                                 </span>
                               )}
                               {isOnline && row.connected === false && (
-                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-[#64748b] text-white">
+                                <span className="text-[8px] sm:text-[9px] font-black uppercase px-1 py-0.5 sm:px-1.5 rounded bg-[#64748b] text-white">
                                   Off
                                 </span>
                               )}
                             </div>
-                            <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#475569]">
+                            <div className="flex items-center gap-1.5 text-[9px] sm:text-[10px] font-bold text-[#475569]">
                               {heroDef && <span className="truncate">{heroDef.name}</span>}
                               {row.team !== 'none' && (
                                 <span
@@ -5048,10 +5054,10 @@ export function SnowballFightArena({
                         </div>
 
                         <div className="text-right shrink-0 tabular-nums">
-                          <p className="text-xs font-black text-[#C86E00] leading-tight">
+                          <p className="text-[11px] sm:text-xs font-black text-[#C86E00] leading-tight">
                             {row.score} pts
                           </p>
-                          <p className="text-[10px] font-bold text-[#475569] leading-tight">
+                          <p className="text-[9px] sm:text-[10px] font-bold text-[#475569] leading-tight">
                             {row.ko} KO
                           </p>
                         </div>
@@ -5060,8 +5066,8 @@ export function SnowballFightArena({
                   })}
                 </div>
 
-                {/* Action Buttons: Play Again, Back to Lobby, Leave Game */}
-                <div className="flex flex-col gap-2">
+                {/* Pinned Action Buttons: Always Visible Without Page Scrolling */}
+                <div className="shrink-0 flex flex-col gap-1.5 sm:gap-2 [@media(max-height:460px)]:flex-row [@media(max-height:460px)]:items-stretch">
                   <button
                     type="button"
                     onClick={() => {
@@ -5069,13 +5075,13 @@ export function SnowballFightArena({
                       if (isOnline) onPlayAgain?.();
                       else handleRestart();
                     }}
-                    className="game-btn-gold w-full py-3 rounded-2xl border-[3px] border-[#6E3B00] inline-flex items-center justify-center gap-2 text-xs sm:text-sm font-black uppercase tracking-wider"
+                    className="game-btn-gold w-full [@media(max-height:460px)]:flex-1 py-2.5 sm:py-3 min-h-[42px] rounded-xl sm:rounded-2xl border-[3px] border-[#6E3B00] inline-flex items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-black uppercase tracking-wider whitespace-nowrap px-3"
                   >
-                    <RotateCcw className="w-4 h-4" />
+                    <RotateCcw className="w-4 h-4 shrink-0" />
                     {isOnline && !isHost ? 'Ready for Rematch' : 'Play Again'}
                   </button>
 
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-1.5 sm:gap-2 [@media(max-height:460px)]:flex [@media(max-height:460px)]:gap-1.5">
                     {isOnline && onBackToLobby && (
                       <button
                         type="button"
@@ -5083,9 +5089,9 @@ export function SnowballFightArena({
                           sfx.click();
                           onBackToLobby();
                         }}
-                        className="game-btn-blue py-2.5 px-3 rounded-2xl border-2 border-[#0b2852] inline-flex items-center justify-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-white"
+                        className="game-btn-blue py-2.5 px-3 min-h-[42px] rounded-xl sm:rounded-2xl border-2 border-[#0b2852] inline-flex items-center justify-center gap-1.5 text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-white whitespace-nowrap"
                       >
-                        <Users className="w-3.5 h-3.5" />
+                        <Users className="w-3.5 h-3.5 shrink-0" />
                         Back to Lobby
                       </button>
                     )}
@@ -5097,11 +5103,11 @@ export function SnowballFightArena({
                         if (onLeaveGame) onLeaveGame();
                         else onExit();
                       }}
-                      className={`game-btn-slate py-2.5 px-3 rounded-2xl border-2 border-[#0f2947] inline-flex items-center justify-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-white ${
+                      className={`game-btn-slate py-2.5 px-3 min-h-[42px] rounded-xl sm:rounded-2xl border-2 border-[#0f2947] inline-flex items-center justify-center gap-1.5 text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-white whitespace-nowrap ${
                         !(isOnline && onBackToLobby) ? 'col-span-2' : ''
                       }`}
                     >
-                      <LogOut className="w-3.5 h-3.5" />
+                      <LogOut className="w-3.5 h-3.5 shrink-0" />
                       Leave Game
                     </button>
                   </div>

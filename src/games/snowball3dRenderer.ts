@@ -7,14 +7,11 @@ import {
   type SnowballCloneState,
   type SnowballPlayerState,
 } from '../../shared/snowball.ts';
-import {
-  getSnowballCharacter,
-  type SnowballCharacterDef,
-} from '../../shared/snowballCharacters.ts';
+import { getSnowballCharacter } from '../../shared/snowballCharacters.ts';
 import {
   createContactShadowTexture,
+  createFrozenArenaGroundPbrTextures,
   createGoldGiftPbrTextures,
-  createIceTilePbrTextures,
   createMetalBrushedPbrTextures,
   createPbrRenderer,
   createProceduralHdriSky,
@@ -27,6 +24,13 @@ import {
 } from './threePbrKit.ts';
 import { buildWinterCastle, buildWinterForest } from './snowballWinterLandmarks.ts';
 import { getCachedPbrTextures, getCachedSingleTexture } from './snowballTextureCache.ts';
+import {
+  buildCompositeBotRig,
+  buildCompositeHeroRig,
+  updateActorRigAnimation,
+  updateCloneRigAnimation,
+  type ActorRig,
+} from './snowballCharacterRig3d.ts';
 
 const SCALE = 0.04; // 1040px -> 41.6m, 600px -> 24.0m
 const BLOCK_HEIGHT = 48;
@@ -124,697 +128,11 @@ function yieldToBrowserFrame(): Promise<void> {
   });
 }
 
-interface ActorRig {
-  root: THREE.Group;
-  body: THREE.Group;
-  leftLeg: THREE.Group;
-  rightLeg: THREE.Group;
-  leftArm: THREE.Group;
-  rightArm: THREE.Group;
-  leftWing: THREE.Group | null;
-  rightWing: THREE.Group | null;
-  cape: THREE.Mesh | null;
-  heldBall: THREE.Mesh;
-  shieldDome: THREE.Mesh;
-  frozenCube: THREE.Mesh;
-  curseRing: THREE.Mesh;
-  auraRing: THREE.Mesh;
-  shadow: THREE.Mesh;
-  armorMat: THREE.MeshPhysicalMaterial;
-  baseEmissive: number;
-  key: string;
-}
-
 function worldTo3D(wx: number, wy: number, wz = 0): [number, number, number] {
   return [(wx - ARENA_WIDTH * 0.5) * SCALE, wz * SCALE, (wy - ARENA_HEIGHT * 0.5) * SCALE];
 }
 
-function buildCompositeHeroRig(
-  hero: SnowballCharacterDef,
-  shadowTex: THREE.CanvasTexture,
-  metalTex: THREE.CanvasTexture,
-  metalRough: THREE.CanvasTexture,
-  isSoftwareGl: boolean,
-  isClone = false
-): ActorRig {
-  const v = hero.visual;
-  const root = new THREE.Group();
-  const body = new THREE.Group();
-  root.add(body);
 
-  // Materials with strong roughness & metalness contrast (>= 0.25 separation)
-  const armorMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(v.primaryColor),
-    roughness: 0.28,
-    metalness: 0.24,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
-    envMapIntensity: 1.35,
-    transparent: isClone,
-    opacity: isClone ? 0.58 : 1.0,
-  });
-  const secondaryMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(v.secondaryColor),
-    roughness: 0.62,
-    metalness: 0.08,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.25,
-    transparent: isClone,
-    opacity: isClone ? 0.55 : 1.0,
-  });
-  const metalTrimMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(v.accentColor),
-    map: metalTex,
-    roughnessMap: metalRough,
-    roughness: 0.42,
-    metalness: 0.88,
-    clearcoat: 0.8,
-    clearcoatRoughness: 0.1,
-    transparent: isClone,
-    opacity: isClone ? 0.6 : 1.0,
-  });
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(v.skinTone),
-    roughness: 0.84,
-    metalness: 0.02,
-    transparent: isClone,
-    opacity: isClone ? 0.58 : 1.0,
-  });
-  const hairMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(v.hairColor),
-    roughness: 0.68,
-    metalness: 0.08,
-    transparent: isClone,
-    opacity: isClone ? 0.55 : 1.0,
-  });
-  const coreMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(v.accentColor),
-    emissive: new THREE.Color(v.auraColor || v.accentColor),
-    emissiveIntensity: isClone ? 0.45 : 1.15,
-    roughness: 0.15,
-    metalness: 0.4,
-  });
-  const visorMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0b172a,
-    roughness: 0.1,
-    metalness: 0.5,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
-  });
-
-  // Ground contact shadow plane
-  const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.9, 1.9),
-    new THREE.MeshBasicMaterial({
-      map: shadowTex,
-      transparent: true,
-      depthWrite: false,
-      opacity: isClone ? 0.28 : 0.62,
-    })
-  );
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.03;
-  root.add(shadow);
-
-  // Legs + faceted armored boots
-  const makeLeg = (side: -1 | 1): THREE.Group => {
-    const g = new THREE.Group();
-    g.position.set(side * 0.26, 0.72, 0);
-    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.46, 8), secondaryMat);
-    shin.position.y = -0.25;
-    shin.castShadow = !isSoftwareGl && !isClone;
-    g.add(shin);
-
-    const knee = new THREE.Mesh(new THREE.OctahedronGeometry(0.15, 0), metalTrimMat);
-    knee.scale.set(0.9, 0.9, 0.65);
-    knee.position.set(0, -0.1, 0.13);
-    g.add(knee);
-
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.44), armorMat);
-    boot.position.set(0, -0.58, 0.08);
-    boot.castShadow = !isSoftwareGl && !isClone;
-    g.add(boot);
-    return g;
-  };
-  const leftLeg = makeLeg(-1);
-  const rightLeg = makeLeg(1);
-  body.add(leftLeg, rightLeg);
-
-  // Sculpted armored torso cuirass (tapered chamfered silhouette)
-  const isFemale = v.presentation === 'female';
-  const torso = new THREE.Mesh(
-    new THREE.CylinderGeometry(isFemale ? 0.44 : 0.5, isFemale ? 0.34 : 0.42, 0.88, 8),
-    armorMat
-  );
-  torso.position.y = 1.16;
-  torso.scale.set(1.05, 1.0, 0.76);
-  torso.castShadow = !isSoftwareGl && !isClone;
-  torso.receiveShadow = true;
-  body.add(torso);
-
-  // Waist belt + metallic buckle
-  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.39, 0.14, 8), metalTrimMat);
-  belt.position.y = 0.79;
-  belt.scale.set(1.05, 1, 0.82);
-  body.add(belt);
-
-  // Beveled chest breastplate & glowing hexagonal power core
-  const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.42, 0.18), secondaryMat);
-  chestPlate.position.set(0, 1.26, 0.28);
-  body.add(chestPlate);
-
-  const hexCore = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.09, 6), coreMat);
-  hexCore.rotation.x = Math.PI / 2;
-  hexCore.position.set(0, 1.26, 0.39);
-  body.add(hexCore);
-
-  // Articulated shoulder pauldrons + arms + gauntlets
-  const makeArm = (side: -1 | 1): THREE.Group => {
-    const g = new THREE.Group();
-    g.position.set(side * (isFemale ? 0.54 : 0.6), 1.48, 0);
-
-    const pauldron = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.62),
-      metalTrimMat
-    );
-    pauldron.position.y = 0.02;
-    pauldron.rotation.z = side * -0.22;
-    pauldron.castShadow = !isSoftwareGl && !isClone;
-    g.add(pauldron);
-
-    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.11, 0.44, 7), armorMat);
-    upper.position.y = -0.24;
-    upper.castShadow = !isSoftwareGl && !isClone;
-    g.add(upper);
-
-    const gauntlet = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.12, 0.24, 6), metalTrimMat);
-    gauntlet.position.y = -0.5;
-    g.add(gauntlet);
-
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), skinMat);
-    hand.position.y = -0.64;
-    g.add(hand);
-    return g;
-  };
-  const leftArm = makeArm(-1);
-  const rightArm = makeArm(1);
-  body.add(leftArm, rightArm);
-
-  // Held faceted cryo-snowball
-  const heldBall = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.22, 1),
-    new THREE.MeshPhysicalMaterial({
-      color: 0xe6f6ff,
-      roughness: 0.18,
-      metalness: 0.05,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.25,
-    })
-  );
-  heldBall.position.set(0, -0.78, 0.16);
-  rightArm.add(heldBall);
-
-  // Sculpted head + jawline + hair + glossy visor/eyes
-  const head = new THREE.Group();
-  head.position.set(0, 1.96, 0);
-  body.add(head);
-
-  const skull = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 1), skinMat);
-  skull.scale.set(1.0, 1.04, 0.94);
-  skull.castShadow = !isSoftwareGl && !isClone;
-  head.add(skull);
-
-  // Hair cap / sculptural helmet back
-  const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.45, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.62),
-    hairMat
-  );
-  hairCap.position.set(0, 0.04, -0.04);
-  hairCap.rotation.x = -0.18;
-  hairCap.castShadow = !isSoftwareGl && !isClone;
-  head.add(hairCap);
-
-  if (isFemale && !v.explorerGear) {
-    const ponytail = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.56, 7), hairMat);
-    ponytail.position.set(0, -0.08, -0.44);
-    ponytail.rotation.x = -2.3;
-    head.add(ponytail);
-  }
-
-  // Expressive eyes + visor band
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.16, 0.12), visorMat);
-  visor.position.set(0, 0.03, 0.36);
-  head.add(visor);
-
-  const eyeGlowMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.075, 0.04), eyeGlowMat);
-    eye.position.set(side * 0.14, 0.035, 0.42);
-    head.add(eye);
-  }
-
-  // Optional Hero Accessories matching CharacterVisualSpec
-  let leftWing: THREE.Group | null = null;
-  let rightWing: THREE.Group | null = null;
-  if (v.hasWings) {
-    const wingMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(v.outfitStyle === 'bee' ? '#fde047' : '#bae6fd'),
-      emissive: new THREE.Color(v.outfitStyle === 'bee' ? '#f59e0b' : '#38bdf8'),
-      emissiveIntensity: 0.45,
-      roughness: 0.14,
-      metalness: 0.18,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      transparent: true,
-      opacity: 0.86,
-      side: THREE.DoubleSide,
-    });
-    const wingShape = new THREE.Shape();
-    wingShape.moveTo(0, 0);
-    wingShape.lineTo(0.85, 0.48);
-    wingShape.lineTo(0.95, 0.15);
-    wingShape.lineTo(0.56, -0.22);
-    wingShape.lineTo(0.12, -0.18);
-    wingShape.closePath();
-    const wingGeo = new THREE.ExtrudeGeometry(wingShape, {
-      depth: 0.05,
-      bevelEnabled: true,
-      bevelThickness: 0.02,
-      bevelSize: 0.02,
-      bevelSegments: 1,
-    });
-
-    leftWing = new THREE.Group();
-    leftWing.position.set(-0.22, 1.38, -0.34);
-    const lwMesh = new THREE.Mesh(wingGeo, wingMat);
-    lwMesh.scale.x = -1;
-    leftWing.add(lwMesh);
-
-    rightWing = new THREE.Group();
-    rightWing.position.set(0.22, 1.38, -0.34);
-    const rwMesh = new THREE.Mesh(wingGeo, wingMat);
-    rightWing.add(rwMesh);
-    body.add(leftWing, rightWing);
-  }
-
-  let cape: THREE.Mesh | null = null;
-  if (v.hasCape) {
-    const capeMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(v.accentColor),
-      roughness: 0.72,
-      metalness: 0.12,
-      side: THREE.DoubleSide,
-    });
-    cape = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 1.12, 2, 4), capeMat);
-    cape.position.set(0, 0.96, -0.4);
-    cape.rotation.x = 0.24;
-    cape.castShadow = !isSoftwareGl && !isClone;
-    body.add(cape);
-  }
-
-  if (v.hasCrown) {
-    const crownGroup = new THREE.Group();
-    crownGroup.position.set(0, 0.42, 0.02);
-    const band = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32, 0.3, 0.16, 6),
-      new THREE.MeshPhysicalMaterial({
-        color: 0xffcf40,
-        metalness: 0.94,
-        roughness: 0.16,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.06,
-      })
-    );
-    crownGroup.add(band);
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2;
-      const prong = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.22, 4), metalTrimMat);
-      prong.position.set(Math.cos(a) * 0.24, 0.18, Math.sin(a) * 0.24);
-      crownGroup.add(prong);
-    }
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), coreMat);
-    gem.position.set(0, 0.12, 0.31);
-    crownGroup.add(gem);
-    head.add(crownGroup);
-  }
-
-  if (v.hasHorns) {
-    const hornMat = new THREE.MeshPhysicalMaterial({
-      color: 0x3b0764,
-      roughness: 0.22,
-      metalness: 0.65,
-      clearcoat: 1.0,
-    });
-    for (const side of [-1, 1]) {
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.48, 6), hornMat);
-      horn.position.set(side * 0.32, 0.36, 0.04);
-      horn.rotation.z = side * -0.52;
-      horn.rotation.x = 0.28;
-      head.add(horn);
-    }
-  }
-
-  if (v.explorerGear) {
-    const hatMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(v.hatColor || '#b45309'),
-      roughness: 0.78,
-      metalness: 0.08,
-    });
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.66, 0.07, 10), hatMat);
-    brim.position.set(0, 0.28, 0);
-    const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.42, 0.28, 8), hatMat);
-    dome.position.set(0, 0.42, 0);
-    head.add(brim, dome);
-
-    const pack = new THREE.Mesh(
-      new THREE.BoxGeometry(0.56, 0.64, 0.34),
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color(v.backpackColor || '#92400e'),
-        roughness: 0.74,
-        metalness: 0.1,
-      })
-    );
-    pack.position.set(0, 1.18, -0.44);
-    body.add(pack);
-  }
-
-  if (v.hasFieryAura) {
-    const crestMat = new THREE.MeshBasicMaterial({ color: 0xfb923c });
-    for (const side of [-1, 1]) {
-      const flare = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.46, 5), crestMat);
-      flare.position.set(side * 0.56, 1.72, 0);
-      flare.rotation.z = side * -0.4;
-      body.add(flare);
-    }
-  }
-
-  // Translucent glossy Shield / Ward dome
-  const shieldDome = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(1.48, 2),
-    new THREE.MeshPhysicalMaterial({
-      color: 0x7dd3fc,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.35,
-      roughness: 0.08,
-      metalness: 0.1,
-      clearcoat: 1.0,
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
-    })
-  );
-  shieldDome.position.y = 1.2;
-  shieldDome.visible = false;
-  shieldDome.renderOrder = 3;
-  root.add(shieldDome);
-
-  // Frozen crystal ice block shell
-  const frozenCube = new THREE.Mesh(
-    new THREE.BoxGeometry(1.65, 2.55, 1.45),
-    new THREE.MeshPhysicalMaterial({
-      color: 0xbae6fd,
-      roughness: 0.1,
-      metalness: 0.05,
-      clearcoat: 1.0,
-      transparent: true,
-      opacity: 0.52,
-      depthWrite: false,
-    })
-  );
-  frozenCube.position.y = 1.28;
-  frozenCube.visible = false;
-  frozenCube.renderOrder = 3;
-  root.add(frozenCube);
-
-  // Ground curse & blazing/healing aura rings
-  const curseRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.95, 1.22, 24),
-    new THREE.MeshBasicMaterial({
-      color: 0xef4444,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-    })
-  );
-  curseRing.rotation.x = -Math.PI / 2;
-  curseRing.position.y = 0.08;
-  curseRing.visible = false;
-  root.add(curseRing);
-
-  const auraRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.85, 1.18, 24),
-    new THREE.MeshBasicMaterial({
-      color: 0xfb923c,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-    })
-  );
-  auraRing.rotation.x = -Math.PI / 2;
-  auraRing.position.y = 0.06;
-  auraRing.visible = false;
-  root.add(auraRing);
-
-  return {
-    root,
-    body,
-    leftLeg,
-    rightLeg,
-    leftArm,
-    rightArm,
-    leftWing,
-    rightWing,
-    cape,
-    heldBall,
-    shieldDome,
-    frozenCube,
-    curseRing,
-    auraRing,
-    shadow,
-    armorMat,
-    baseEmissive: 0,
-    key: `hero:${hero.id}:${isClone ? 'clone' : 'live'}`,
-  };
-}
-
-function buildCompositeBotRig(
-  style: { fur: string; belly: string; hat: string },
-  accentHex: string,
-  shadowTex: THREE.CanvasTexture,
-  isSoftwareGl: boolean
-): ActorRig {
-  const root = new THREE.Group();
-  const body = new THREE.Group();
-  root.add(body);
-
-  const armorMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(style.fur),
-    roughness: 0.34,
-    metalness: 0.25,
-    clearcoat: 0.9,
-    clearcoatRoughness: 0.12,
-  });
-  const bellyMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(style.belly),
-    roughness: 0.76,
-    metalness: 0.05,
-  });
-  const accentMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(accentHex),
-    roughness: 0.22,
-    metalness: 0.65,
-    clearcoat: 1.0,
-  });
-
-  const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.75, 1.75),
-    new THREE.MeshBasicMaterial({
-      map: shadowTex,
-      transparent: true,
-      depthWrite: false,
-      opacity: 0.56,
-    })
-  );
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.03;
-  root.add(shadow);
-
-  const makeBotLeg = (side: -1 | 1): THREE.Group => {
-    const g = new THREE.Group();
-    g.position.set(side * 0.28, 0.56, 0);
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.26, 0.42), bellyMat);
-    foot.position.set(0, -0.42, 0.06);
-    foot.castShadow = !isSoftwareGl;
-    g.add(foot);
-    return g;
-  };
-  const leftLeg = makeBotLeg(-1);
-  const rightLeg = makeBotLeg(1);
-  body.add(leftLeg, rightLeg);
-
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.42, 0.74, 8), armorMat);
-  torso.position.y = 0.96;
-  torso.castShadow = !isSoftwareGl;
-  body.add(torso);
-
-  const collar = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.18, 0.68), accentMat);
-  collar.position.set(0, 1.24, 0);
-  body.add(collar);
-
-  const core = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.14, 0.08, 6),
-    new THREE.MeshBasicMaterial({ color: accentHex })
-  );
-  core.rotation.x = Math.PI / 2;
-  core.position.set(0, 0.96, 0.44);
-  body.add(core);
-
-  const makeBotArm = (side: -1 | 1): THREE.Group => {
-    const g = new THREE.Group();
-    g.position.set(side * 0.58, 1.22, 0);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.54, 0.22), armorMat);
-    arm.position.y = -0.24;
-    g.add(arm);
-    return g;
-  };
-  const leftArm = makeBotArm(-1);
-  const rightArm = makeBotArm(1);
-  body.add(leftArm, rightArm);
-
-  const heldBall = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.22, 1),
-    new THREE.MeshPhysicalMaterial({ color: 0xe6f6ff, roughness: 0.18, clearcoat: 1.0 })
-  );
-  heldBall.position.set(0, -0.58, 0.18);
-  rightArm.add(heldBall);
-
-  // Octagonal hard-surface helmet
-  const head = new THREE.Group();
-  head.position.set(0, 1.72, 0);
-  const helm = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.48, 0.66, 8), armorMat);
-  helm.castShadow = !isSoftwareGl;
-  head.add(helm);
-
-  const visor = new THREE.Mesh(
-    new THREE.BoxGeometry(0.58, 0.22, 0.1),
-    new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.1, clearcoat: 1.0 })
-  );
-  visor.position.set(0, 0.0, 0.44);
-  head.add(visor);
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
-  for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.04), eyeMat);
-    eye.position.set(side * 0.15, 0.01, 0.5);
-    head.add(eye);
-  }
-
-  if (style.hat === 'bunny') {
-    for (const side of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.56, 0.12), armorMat);
-      ear.position.set(side * 0.22, 0.56, 0);
-      ear.rotation.z = side * -0.15;
-      head.add(ear);
-    }
-  } else if (style.hat === 'cat') {
-    for (const side of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.36, 4), armorMat);
-      ear.position.set(side * 0.28, 0.48, 0);
-      head.add(ear);
-    }
-  } else if (style.hat === 'antlers') {
-    const antMat = new THREE.MeshStandardMaterial({ color: 0x6e3e16, roughness: 0.85 });
-    for (const side of [-1, 1]) {
-      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.56, 5), antMat);
-      ant.position.set(side * 0.28, 0.54, 0);
-      ant.rotation.z = side * -0.45;
-      head.add(ant);
-    }
-  } else {
-    const hat = new THREE.Mesh(
-      new THREE.ConeGeometry(0.46, 0.62, 7),
-      new THREE.MeshPhysicalMaterial({ color: 0xe63946, roughness: 0.65, clearcoat: 0.2 })
-    );
-    hat.position.set(0, 0.58, 0);
-    const pom = new THREE.Mesh(
-      new THREE.SphereGeometry(0.13, 8, 6),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 })
-    );
-    pom.position.set(0, 0.9, 0);
-    head.add(hat, pom);
-  }
-  body.add(head);
-
-  const shieldDome = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(1.38, 1),
-    new THREE.MeshPhysicalMaterial({
-      color: 0x7dd3fc,
-      transparent: true,
-      opacity: 0.3,
-      depthWrite: false,
-      clearcoat: 1.0,
-    })
-  );
-  shieldDome.visible = false;
-  root.add(shieldDome);
-
-  const frozenCube = new THREE.Mesh(
-    new THREE.BoxGeometry(1.55, 2.35, 1.35),
-    new THREE.MeshPhysicalMaterial({
-      color: 0xbae6fd,
-      roughness: 0.1,
-      clearcoat: 1.0,
-      transparent: true,
-      opacity: 0.5,
-      depthWrite: false,
-    })
-  );
-  frozenCube.position.y = 1.18;
-  frozenCube.visible = false;
-  root.add(frozenCube);
-
-  const curseRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.92, 1.16, 20),
-    new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false })
-  );
-  curseRing.rotation.x = -Math.PI / 2;
-  curseRing.position.y = 0.08;
-  curseRing.visible = false;
-  root.add(curseRing);
-
-  const auraRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.85, 1.1, 20),
-    new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.65, depthWrite: false })
-  );
-  auraRing.rotation.x = -Math.PI / 2;
-  auraRing.position.y = 0.06;
-  auraRing.visible = false;
-  root.add(auraRing);
-
-  return {
-    root,
-    body,
-    leftLeg,
-    rightLeg,
-    leftArm,
-    rightArm,
-    leftWing: null,
-    rightWing: null,
-    cape: null,
-    heldBall,
-    shieldDome,
-    frozenCube,
-    curseRing,
-    auraRing,
-    shadow,
-    armorMat,
-    baseEmissive: 0,
-    key: `bot:${style.fur}:${style.hat}:${accentHex}`,
-  };
-}
 
 /**
  * Asynchronously initializes the complete 3D Snowball Fight world in frame-yielding stages,
@@ -920,8 +238,8 @@ export async function createSnowball3DRendererAsync(
   }
 
   // Paired PBR textures (cached CPU canvases across matches for instant Android replays)
-  const iceTex = getCachedPbrTextures('arena:ice-tile', 9, 5, maxAniso, () =>
-    createIceTilePbrTextures(9, 5, maxAniso)
+  const frozenGroundTex = getCachedPbrTextures('arena:frozen-ground', 6, 3.5, maxAniso, () =>
+    createFrozenArenaGroundPbrTextures(6, 3.5, maxAniso)
   );
   const woodTex = getCachedPbrTextures('arena:wood-crate', 1, 1, maxAniso, () =>
     createWoodPbrTextures('#8c5128', '#42220c', 1, 1, maxAniso)
@@ -929,7 +247,11 @@ export async function createSnowball3DRendererAsync(
   const goldTex = getCachedPbrTextures('arena:gold-gift', 1, 1, maxAniso, () =>
     createGoldGiftPbrTextures(1, 1, maxAniso)
   );
-  pendingDisposables.push(() => iceTex.dispose(), () => woodTex.dispose(), () => goldTex.dispose());
+  pendingDisposables.push(
+    () => frozenGroundTex.dispose(),
+    () => woodTex.dispose(),
+    () => goldTex.dispose()
+  );
 
   report(28, 'Loading winter environment...');
   await yieldToBrowserFrame();
@@ -999,17 +321,17 @@ export async function createSnowball3DRendererAsync(
   outerGround.receiveShadow = true;
   scene.add(outerGround);
 
-  // Glossy clearcoated Ice Arena Platform
+  // Dark slate-blue frozen winter earth arena floor with subtle icy glaze patches
   const floorMat = new THREE.MeshPhysicalMaterial({
-    map: iceTex.map,
-    roughnessMap: iceTex.roughnessMap,
-    bumpMap: iceTex.bumpMap,
-    bumpScale: 0.05,
-    roughness: 0.36,
-    metalness: 0.08,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
-    envMapIntensity: 1.35,
+    map: frozenGroundTex.map,
+    roughnessMap: frozenGroundTex.roughnessMap,
+    bumpMap: frozenGroundTex.bumpMap,
+    bumpScale: 0.09,
+    roughness: 0.88,
+    metalness: 0.04,
+    clearcoat: 0.36,
+    clearcoatRoughness: 0.32,
+    envMapIntensity: 0.85,
   });
   const arenaFloor = new THREE.Mesh(new THREE.BoxGeometry(arenaW, 1.4, arenaD), floorMat);
   arenaFloor.position.set(0, -0.7, 0);
@@ -1391,7 +713,10 @@ export async function createSnowball3DRendererAsync(
     };
   };
 
+  let prevAnimTime = -1;
   const syncFrame = (st: Snowball3DSyncState) => {
+    const dt = prevAnimTime < 0 ? 1 / 60 : Math.max(0.001, Math.min(0.06, st.animTime - prevAnimTime));
+    prevAnimTime = st.animTime;
     updateCamera(st.camX, st.camY, st.zoom, st.viewW, st.viewH);
 
     // Animate water ripple UV scroll
@@ -1443,43 +768,22 @@ export async function createSnowball3DRendererAsync(
 
       const [px, , pz] = worldTo3D(pl.x, pl.y, 0);
       const velMag = Math.hypot(pl.vx, pl.vy);
-      const moving = velMag > 8;
-      const bob = moving ? Math.abs(Math.sin(st.animTime * 15)) * 0.22 : Math.sin(st.animTime * 3.5 + pl.x) * 0.05;
-      rig.root.position.set(px, 0, pz);
-      rig.body.position.y = bob;
-
-      // Exact world-space facing: angle 0 = +X, PI/2 = +Z -> Three.js Y rotation = PI/2 - angle
       const facing = st.facingAngles.get(pl.uid) ?? pl.aimAngle;
-      rig.body.rotation.y = Math.PI * 0.5 - facing;
-
-      // Stride, throw & cast animations
-      const stride = moving ? Math.sin(st.animTime * 15) * 0.65 : 0;
       const throwAnim = st.throwAnims.get(pl.uid) ?? 0;
       const castAnim = st.castAnims.get(pl.uid) ?? 0;
-      rig.leftLeg.rotation.x = stride;
-      rig.rightLeg.rotation.x = -stride;
-      rig.leftArm.rotation.x = -stride * 0.7 - castAnim * 1.1;
-      rig.rightArm.rotation.x = stride * 0.7 - throwAnim * 1.35 - castAnim * 1.1;
-      rig.heldBall.visible = pl.ammo > 0;
-
       const wingsActive = st.isOnline
         ? Boolean(pl.effects?.wingsActive)
         : isMe && st.localEffects.wingsActive;
-      if (rig.leftWing && rig.rightWing) {
-        const flap = Math.sin(st.animTime * (wingsActive ? 20 : 6)) * (wingsActive ? 0.55 : 0.16);
-        rig.leftWing.rotation.y = 0.28 + flap;
-        rig.rightWing.rotation.y = -0.28 - flap;
-      }
-      if (rig.cape) {
-        rig.cape.rotation.x = 0.24 + (moving ? 0.34 : 0) + Math.sin(st.animTime * 8) * 0.06;
-      }
-
+      const dashing = st.isOnline
+        ? Boolean(pl.effects?.dashing)
+        : isMe && st.localEffects.dashing;
       const shieldOn = st.isOnline
         ? Boolean(pl.effects?.shieldActive || pl.effects?.wardActive)
         : isMe && st.localEffects.shieldActive;
       const frozen = st.isOnline
         ? Boolean(pl.effects?.frozen)
         : (st.frozenUntil.get(pl.uid) ?? 0) > st.animTime;
+      const stunned = st.isOnline ? Boolean(pl.effects?.stunned) : false;
       const cursed = st.isOnline
         ? Boolean(pl.effects?.cursed)
         : (st.cursedUntil.get(pl.uid) ?? 0) > st.animTime;
@@ -1487,22 +791,26 @@ export async function createSnowball3DRendererAsync(
       const healing = st.isOnline ? Boolean(pl.effects?.healing) : isMe && st.localEffects.healing;
       const hitFlash = st.hitFlashes.get(pl.uid) ?? 0;
 
-      rig.shieldDome.visible = shieldOn;
-      if (shieldOn) rig.shieldDome.rotation.y = st.animTime * 1.8;
-      rig.frozenCube.visible = frozen;
-      rig.curseRing.visible = cursed;
-      rig.auraRing.visible = blazing || healing;
-      if (blazing || healing) {
-        (rig.auraRing.material as THREE.MeshBasicMaterial).color.setHex(blazing ? 0xfb923c : 0x34d399);
-      }
-
-      if (hitFlash > 0.05) {
-        rig.armorMat.emissive.setHex(0xffffff);
-        rig.armorMat.emissiveIntensity = Math.min(1.4, hitFlash * 1.8);
-      } else {
-        rig.armorMat.emissive.setHex(0x000000);
-        rig.armorMat.emissiveIntensity = 0;
-      }
+      updateActorRigAnimation(rig, {
+        px,
+        pz,
+        velMag,
+        facingAngle: facing,
+        animTime: st.animTime,
+        dt,
+        throwAnim,
+        castAnim,
+        ammo: pl.ammo,
+        wingsActive,
+        dashing,
+        shieldOn,
+        frozen,
+        stunned,
+        cursed,
+        blazing,
+        healing,
+        hitFlash,
+      });
     }
 
     for (const [uid, rig] of actorRigs.entries()) {
@@ -1525,7 +833,7 @@ export async function createSnowball3DRendererAsync(
         scene.add(rig.root);
       }
       const [cx, , cz] = worldTo3D(c.x, c.y, 0);
-      rig.root.position.set(cx, 0, cz);
+      updateCloneRigAnimation(rig, cx, cz, st.animTime, dt);
     }
     for (const [cid, rig] of cloneRigs.entries()) {
       if (!cloneIds.has(cid)) {
@@ -1626,7 +934,7 @@ export async function createSnowball3DRendererAsync(
       ballMeshes.clear();
       Object.values(ballGeos).forEach((g) => g.dispose());
       Object.values(ballMats).forEach((m) => m.dispose());
-      iceTex.dispose();
+      frozenGroundTex.dispose();
       woodTex.dispose();
       goldTex.dispose();
       pondTex.dispose();

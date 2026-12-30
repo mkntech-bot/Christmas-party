@@ -21,9 +21,10 @@ import { usePWAInstall } from './hooks/usePWAInstall.ts';
 function getInitialRoute(): AppRoute {
   try {
     const params = new URLSearchParams(window.location.search);
-    const roomParam = params.get('room')?.trim().toUpperCase();
-    if (roomParam && /^[A-Z0-9]{6}$/.test(roomParam)) {
-      return { page: 'multiplayer', roomCode: roomParam };
+    const rawRoom = params.get('room');
+    if (rawRoom !== null) {
+      const roomParam = rawRoom.trim().toUpperCase();
+      return { page: 'multiplayer', roomCode: roomParam, joinOnly: true };
     }
   } catch {
     // Ignore URL errors
